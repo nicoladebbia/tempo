@@ -23,6 +23,18 @@ enum NutritionSection: String, CaseIterable, Identifiable {
     var id: String {
         rawValue
     }
+
+    /// Title for the section picker. `rawValue` stays English: it is the
+    /// stable id (saved by the scan resume state, used by routing and tests).
+    var displayName: String {
+        switch self {
+        case .today: String(localized: "Today")
+        case .plan: String(localized: "Plan")
+        case .log: String(localized: "Log")
+        case .kitchen: String(localized: "Kitchen")
+        case .coach: String(localized: "Coach")
+        }
+    }
 }
 
 // MARK: - KitchenSection
@@ -36,6 +48,16 @@ enum KitchenSection: String, CaseIterable, Identifiable {
 
     var id: String {
         rawValue
+    }
+
+    /// Title for the Kitchen segmented control. `rawValue` stays English (id).
+    var displayName: String {
+        switch self {
+        case .pantry: String(localized: "Pantry")
+        case .groceries: String(localized: "Groceries")
+        case .receipts: String(localized: "Receipts")
+        case .supplements: String(localized: "Supplements")
+        }
     }
 }
 
@@ -60,9 +82,11 @@ struct PantryGapAlert: Identifiable, Equatable {
         // "Missing" = not in the pantry = you need to BUY it. So this routes to
         // the grocery list, not the pantry (you don't already have these).
         if missingIngredients.count == 1 {
-            return "This plan needs \(missingIngredients[0]), which isn't in your pantry. Add it to your grocery list?"
+            return String(localized: "This plan needs \(missingIngredients[0]), which isn't in your pantry. Add it to your grocery list?")
         }
-        return "This plan needs \(missingIngredients.count) items you don't have in your pantry. Add them to your grocery list to buy?"
+        return String(
+            localized: "This plan needs \(missingIngredients.count) items you don't have in your pantry. Add them to your grocery list to buy?"
+        )
     }
 }
 
@@ -143,8 +167,6 @@ final class NutritionTabViewModel {
     var selectedTab: NutritionSection = .today
     /// Which part of Kitchen is showing (Pantry unless something routed elsewhere).
     var selectedKitchen: KitchenSection = .pantry
-    /// Set by the Today "Quick Log" button; the Log tab focuses its field and clears it.
-    var focusQuickLogRequested = false
 
     /// Deep link into a Kitchen sub-section (e.g. the pantry-gap alert → Groceries).
     func openKitchen(_ section: KitchenSection) {
@@ -175,12 +197,6 @@ final class NutritionTabViewModel {
     /// (see ScanResume); the Nutrition tab opens the scanner and clears it.
     var scanResume: ScanResumeRecord?
 
-    /// Jumps to the Log tab with the Quick Log field focused.
-    func openQuickLog() {
-        focusQuickLogRequested = true
-        selectedTab = .log
-    }
-
     // MARK: - Data
 
     private(set) var todayMeals: [PlannedMeal] = []
@@ -189,7 +205,6 @@ final class NutritionTabViewModel {
     /// and the inline edit affordance in the end-of-week review screen.
     private(set) var feedbackPresence: [UUID: Bool] = [:]
     private(set) var weeklyPlan: WeeklyMealPlan?
-    private(set) var presets: [MealPreset] = []
     private(set) var dietaryProfile: DietaryProfile?
 
     // MARK: - Plan freshness
@@ -271,10 +286,15 @@ final class NutritionTabViewModel {
 
     // MARK: - Computed
 
+    /// What was eaten today, as whole numbers rounded once from the unrounded
+    /// sum (`CanonicalMeals`). The ring, the macro columns, the Log tab and the
+    /// product page's "fits today" all read this one value.
+    var todayEatenTotals: RoundedMacros {
+        CanonicalMeals.eatenRoundedTotals(of: todayMeals)
+    }
+
     var todayCaloriesConsumed: Int {
-        todayMeals
-            .filter { $0.status == .eaten }
-            .reduce(0) { $0 + Int($1.totalCalories) }
+        todayEatenTotals.calories
     }
 
     /// Today's active carryover refund, fetched in loadToday. Stored so the
@@ -385,9 +405,7 @@ final class NutritionTabViewModel {
     }
 
     var todayProteinConsumed: Int {
-        todayMeals
-            .filter { $0.status == .eaten }
-            .reduce(0) { $0 + Int($1.totalProtein) }
+        todayEatenTotals.protein
     }
 
     var todayProteinTarget: Int {
@@ -395,9 +413,7 @@ final class NutritionTabViewModel {
     }
 
     var todayCarbsConsumed: Int {
-        todayMeals
-            .filter { $0.status == .eaten }
-            .reduce(0) { $0 + Int($1.totalCarbs) }
+        todayEatenTotals.carbs
     }
 
     var todayCarbsTarget: Int {
@@ -405,9 +421,7 @@ final class NutritionTabViewModel {
     }
 
     var todayFatConsumed: Int {
-        todayMeals
-            .filter { $0.status == .eaten }
-            .reduce(0) { $0 + Int($1.totalFat) }
+        todayEatenTotals.fat
     }
 
     var todayFatTarget: Int {
@@ -423,10 +437,6 @@ final class NutritionTabViewModel {
 
     var hasProfile: Bool {
         dietaryProfile != nil
-    }
-
-    var sortedPresets: [MealPreset] {
-        presets.sorted { $0.useCount > $1.useCount }
     }
 
     // MARK: - Load
@@ -500,12 +510,6 @@ final class NutritionTabViewModel {
             let plans = try modelContext.fetch(planDescriptor)
             weeklyPlan = plans.first { $0.coversToday }
 
-            // Fetch all presets
-            let presetDescriptor = FetchDescriptor<MealPreset>(
-                sortBy: [SortDescriptor(\.useCount, order: .reverse)]
-            )
-            presets = try modelContext.fetch(presetDescriptor)
-
             // Fetch dietary profile
             let profileDescriptor = FetchDescriptor<DietaryProfile>(
                 predicate: #Predicate<DietaryProfile> { profile in
@@ -528,7 +532,7 @@ final class NutritionTabViewModel {
 
             loadState = .loaded
         } catch {
-            loadState = .error("Failed to load nutrition data: \(error.localizedDescription)")
+            loadState = .error(String(localized: "Failed to load nutrition data: \(error.localizedDescription)"))
         }
     }
 
@@ -666,11 +670,10 @@ final class NutritionTabViewModel {
         return true
     }
 
-    /// Re-reads today's meals and presets after a change made outside this
-    /// view model (meal detail screen, Watch, Log tab).
+    /// Re-reads today's meals after a change made outside this view model
+    /// (meal detail screen, Watch, Log tab, the capture screen).
     func refreshAfterMealChange(modelContext: ModelContext) {
         refreshTodayMeals(modelContext: modelContext)
-        refreshPresets(modelContext: modelContext)
     }
 
     /// Forgets a meal that is about to be deleted elsewhere
@@ -747,85 +750,39 @@ final class NutritionTabViewModel {
         guard let result else {
             return
         }
-        let sourceTag = result.source == .ai ? "Coach" : "Fallback"
-        lastRedistributionBanner = "\(sourceTag): \(result.reasoning)"
+        lastRedistributionBanner = result.source == .ai
+            ? String(localized: "Coach: \(result.reasoning)")
+            : String(localized: "Fallback: \(result.reasoning)")
         HapticManager.notification(.success)
     }
 
     // MARK: - Presets
 
-    /// "Save as preset" on a logged meal. False when it has no foods or the
-    /// save failed.
+    /// "Save as preset" on a logged meal (`pinned` makes it a favourite, shown
+    /// at the top of the capture screen). False when it has no foods or the
+    /// save failed. Saved meals are listed and logged on the capture screen
+    /// (`QuickLogRows`); they are read from SwiftData there, not kept here.
     @discardableResult
-    func savePreset(from meal: PlannedMeal, name: String, modelContext: ModelContext) -> Bool {
+    func savePreset(from meal: PlannedMeal, name: String, modelContext: ModelContext, pinned: Bool = false) -> Bool {
         let foods = meal.foods
         guard !foods.isEmpty,
-              let preset = try? MealOutcomeService.savePreset(
+              (try? MealOutcomeService.savePreset(
                   name: name,
                   foods: foods,
                   mealType: MealType.inferred(fromName: meal.mealName) ?? .snack,
+                  isPinned: pinned,
                   modelContext: modelContext
-              )
+              )) != nil
         else {
             return false
         }
-        presets.append(preset)
         HapticManager.notification(.success)
         return true
     }
 
-    func deletePreset(_ preset: MealPreset, modelContext: ModelContext) {
-        presets.removeAll { $0.id == preset.id }
-        modelContext.delete(preset)
-        try? modelContext.save()
-        HapticManager.lightImpact()
-    }
-
-    func refreshPresets(modelContext: ModelContext) {
-        let descriptor = FetchDescriptor<MealPreset>(sortBy: [SortDescriptor(\.useCount, order: .reverse)])
-        if let fetched = try? modelContext.fetch(descriptor) {
-            presets = fetched
-        }
-    }
-
-    /// Logs a preset through `EatenMealRecorder` — the same path as Quick Log:
-    /// fills a matching planned slot (planned dish remembered, shift/rebalance
-    /// run), merges into an eaten one, or becomes an unplanned log; legacy
-    /// MealLog written, Dashboard pinged. Returns nil when the save failed
-    /// (so the caller must not toast success).
-    @discardableResult
-    func logFromPreset(
-        _ preset: MealPreset,
-        modelContext: ModelContext,
-        resolution: EatenMealRecorder.DuplicateResolution = .add,
-        notifications: (any NotificationServiceProtocol)? = nil
-    ) -> EatenMealRecorder.Result? {
-        let result: EatenMealRecorder.Result
-        do {
-            result = try EatenMealRecorder.record(
-                preset.foodItems,
-                type: preset.mealType,
-                eatenAt: Date(),
-                source: .preset,
-                resolution: resolution,
-                modelContext: modelContext,
-                notifications: notifications ?? notificationsService
-            )
-        } catch {
-            Logger.nutrition.error("[Diag.Preset] log failed: \(error.localizedDescription, privacy: .public)")
-            return nil
-        }
-        preset.recordUse()
-        try? modelContext.save()
-        let known = todayMeals.contains { $0.id == result.meal.id }
-        todayMeals = Self.chronological(known ? todayMeals : todayMeals + [result.meal])
-        HapticManager.notification(.success)
-        return result
-    }
-
     /// Today's meal order: parsed "HH:mm" minutes-of-day, then meal number.
-    /// Malformed times sort to the end. Shared by loadToday, refreshTodayMeals
-    /// and logFromPreset so a new row lands where a reload would put it.
+    /// Malformed times sort to the end. Shared by loadToday and
+    /// refreshTodayMeals so a new row lands where a reload would put it.
     static func chronological(_ meals: [PlannedMeal]) -> [PlannedMeal] {
         MealOrdering.chronological(meals)
     }
@@ -1396,7 +1353,7 @@ final class NutritionTabViewModel {
         mealSuggestionsTask?.cancel()
         guard let coach = coachService else {
             isLoadingMealSuggestions = false
-            mealSuggestionError = "Coach unavailable"
+            mealSuggestionError = String(localized: "Coach unavailable")
             return
         }
         mealSuggestionsTask = Task { [coach] in

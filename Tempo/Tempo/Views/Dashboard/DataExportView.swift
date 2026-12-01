@@ -15,6 +15,9 @@ import SwiftUI
 // Generates a JSON file with user data and presents UIActivityViewController.
 
 struct DataExportView: View {
+    @Environment(\.tideMood)
+    private var mood
+
     @Environment(\.modelContext)
     private var modelContext
     @Query
@@ -33,77 +36,144 @@ struct DataExportView: View {
     @State
     private var exportFileURL: URL?
 
-    var body: some View {
-        List {
-            Section {
-                Picker("Date Range", selection: $exportRange) {
-                    ForEach(ExportRange.allCases) { range in
-                        Text(range.displayName).tag(range)
-                    }
-                }
-                .font(.system(size: 14))
-            } header: {
-                Text("Export Range")
-            } footer: {
-                Text("Your data will be exported as a JSON file that you can save or share.")
-                    .font(.tempoCaption1)
-            }
-            .listRowBackground(Color.tempoSurfaceCard)
+    @Environment(\.dynamicTypeSize)
+    private var typeSize
 
-            Section {
-                Button {
-                    exportData()
-                } label: {
-                    HStack {
-                        Spacer()
-                        if isExporting {
-                            ProgressView()
-                                .tint(Color.tempoTextInverse)
-                        } else {
-                            Label("Export My Data", systemImage: "square.and.arrow.up")
-                                .font(.system(size: 15, weight: .semibold))
-                        }
-                        Spacer()
-                    }
-                    .foregroundStyle(Color.tempoTextInverse)
-                    .padding(.vertical, TempoSpacing.sm)
+    /// The export action: pinned under the thumb, or in the page at a big text size.
+    private var exportButton: some View {
+        Button {
+            exportData()
+        } label: {
+            if isExporting {
+                HStack(spacing: Tide.s2) {
+                    ProgressView()
+                        .tint(Tide.ink)
+                    Text("Preparing your export")
                 }
-                .listRowBackground(Color.tempoSignal)
-                .disabled(isExporting)
+            } else {
+                Label("Export My Data", systemImage: "square.and.arrow.up")
+            }
+        }
+        .buttonStyle(.tidePrimary)
+        .disabled(isExporting)
+    }
+
+    /// How far back the file reaches, as one big figure with the choice under it.
+    private var rangeHero: some View {
+        TideSettingsHero {
+            TideLabel(String(localized: "Your data"))
+            HStack(alignment: .firstTextBaseline, spacing: Tide.s2) {
+                TideNumber(
+                    exportRange.figure.value, unit: exportRange.figure.unit,
+                    size: Tide.numeralL, relativeTo: .largeTitle
+                )
+                .contentTransition(.numericText())
+            }
+            Text("Saved as a JSON file that you can keep or share.")
+                .font(Tide.caption)
+                .foregroundStyle(Tide.text2)
+                .fixedSize(horizontal: false, vertical: true)
+            if typeSize.isAccessibilitySize {
+                SettingsControlRow(label: String(localized: "Date Range"), icon: "calendar") {
+                    rangePicker.pickerStyle(.menu)
+                }
+                .padding(.horizontal, -Tide.s4)
+            } else {
+                rangePicker
+                    .pickerStyle(.segmented)
+                    .padding(.top, Tide.s2)
+            }
+        }
+        .animation(Tide.snap, value: exportRange)
+    }
+
+    private var rangePicker: some View {
+        Picker("Date Range", selection: $exportRange) {
+            ForEach(ExportRange.allCases) { range in
+                Text(typeSize.isAccessibilitySize ? range.displayName : range.shortName).tag(range)
+            }
+        }
+        .labelsHidden()
+        .disabled(isExporting)
+        .sensoryFeedback(.selection, trigger: exportRange)
+    }
+
+    var body: some View {
+        TideSettingsPage {
+            rangeHero
+
+            if typeSize.isAccessibilitySize {
+                exportButton
             }
 
             if let error = exportError {
-                Section {
-                    Text(error)
-                        .font(.tempoCaption1)
-                        .foregroundStyle(Color.tempoError)
-                }
-                .listRowBackground(Color.tempoSurfaceCard)
+                exportStatusCard(
+                    icon: "exclamationmark.triangle.fill", tint: Tide.danger,
+                    title: String(localized: "Export failed"), detail: error
+                )
+            } else if let url = exportFileURL, !isExporting {
+                exportStatusCard(
+                    icon: "checkmark.circle.fill", tint: mood.accent,
+                    title: String(localized: "Export ready"), detail: url.lastPathComponent
+                )
             }
 
-            Section {
-                VStack(alignment: .leading, spacing: TempoSpacing.sm) {
-                    exportInfoRow(icon: "person.fill", text: "Profile & biometrics")
-                    exportInfoRow(icon: "gearshape.fill", text: "Settings & preferences")
-                    exportInfoRow(icon: "dumbbell.fill", text: "Workout history")
-                    exportInfoRow(icon: "heart.fill", text: "Recovery data")
-                    exportInfoRow(icon: "brain.head.profile", text: "Study sessions")
-                    exportInfoRow(icon: "flame.fill", text: "Streaks & achievements")
-                }
-            } header: {
-                Text("Included Data")
+            SettingsFormCard(title: String(localized: "Included data")) {
+                exportInfoRow(icon: "person.fill", text: String(localized: "Profile & biometrics"))
+                SettingsRowDivider()
+                exportInfoRow(icon: "gearshape.fill", text: String(localized: "Settings & preferences"))
+                SettingsRowDivider()
+                exportInfoRow(icon: "dumbbell.fill", text: String(localized: "Workout history"))
+                SettingsRowDivider()
+                exportInfoRow(icon: "heart.fill", text: String(localized: "Recovery data"))
+                SettingsRowDivider()
+                exportInfoRow(icon: "brain.head.profile", text: String(localized: "Study sessions"))
+                SettingsRowDivider()
+                exportInfoRow(icon: "flame.fill", text: String(localized: "Streaks & achievements"))
             }
-            .listRowBackground(Color.tempoSurfaceCard)
         }
-        .scrollContentBackground(.hidden)
-        .background(Color.tempoBgPrimary)
+        .safeAreaBar(edge: .bottom) {
+            if !typeSize.isAccessibilitySize {
+                exportButton
+                    .padding(.horizontal, Tide.edge)
+                    .padding(.bottom, Tide.s2)
+            }
+        }
+        .animation(Tide.snap, value: isExporting)
+        .animation(Tide.snap, value: exportError)
+        .sensoryFeedback(.success, trigger: showShareSheet) { _, isShown in isShown }
+        .sensoryFeedback(.error, trigger: exportError) { _, new in new != nil }
         .navigationTitle("Export Data")
         .navigationBarTitleDisplayMode(.inline)
+        .tideCovered(showShareSheet)
         .sheet(isPresented: $showShareSheet) {
             if let url = exportFileURL {
                 ShareSheet(items: [url])
             }
         }
+    }
+
+    /// The result of the last export: calm, in one glass card.
+    private func exportStatusCard(icon: String, tint: Color, title: String, detail: String) -> some View {
+        HStack(alignment: .top, spacing: Tide.s3) {
+            Image(systemName: icon)
+                .font(Tide.headline)
+                .foregroundStyle(tint)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: Tide.hair) {
+                Text(title)
+                    .font(Tide.bodyStrong)
+                    .foregroundStyle(Tide.text)
+                Text(detail)
+                    .font(Tide.caption)
+                    .foregroundStyle(Tide.text2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+        .accessibilityElement(children: .combine)
+        .tideCard(padding: Tide.s4, radius: Tide.tileRadius)
+        .transition(.opacity)
     }
 
     // MARK: - Export Logic
@@ -131,7 +201,7 @@ struct DataExportView: View {
                 }
             } catch {
                 await MainActor.run {
-                    exportError = "Export failed: \(error.localizedDescription)"
+                    exportError = String(localized: "Export failed: \(error.localizedDescription)")
                     isExporting = false
                 }
             }
@@ -142,7 +212,7 @@ struct DataExportView: View {
         var exportDict: [String: Any] = [:]
 
         exportDict["export_date"] = ISO8601DateFormatter().string(from: Date())
-        exportDict["export_range"] = exportRange.displayName
+        exportDict["export_range"] = exportRange.exportName
         exportDict["app_version"] = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
 
         // Profile
@@ -284,15 +354,23 @@ struct DataExportView: View {
     }
 
     private func exportInfoRow(icon: String, text: String) -> some View {
-        HStack(spacing: TempoSpacing.sm) {
-            Image(systemName: icon)
-                .font(.system(size: 12))
-                .foregroundStyle(Color.tempoTextTertiary)
-                .frame(width: 20)
+        HStack(spacing: Tide.s3) {
+            SettingsIconTile(systemName: icon, tint: Tide.text2)
             Text(text)
-                .font(.tempoCaption1)
-                .foregroundStyle(Color.tempoTextSecondary)
+                .font(Tide.body)
+                .foregroundStyle(Tide.text)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: Tide.s2)
+            Image(systemName: "checkmark")
+                .font(Tide.caption)
+                .foregroundStyle(mood.accent)
+                .accessibilityHidden(true)
         }
+        .padding(.horizontal, Tide.s4)
+        .padding(.vertical, Tide.s3)
+        .frame(maxWidth: .infinity, minHeight: Tide.settingsRow, alignment: .leading)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -308,12 +386,42 @@ enum ExportRange: String, CaseIterable, Identifiable {
         rawValue
     }
 
-    var displayName: String {
+    /// The range as written into the exported file: English whatever the app language, like its keys.
+    var exportName: String {
         switch self {
         case .last7Days: "Last 7 Days"
         case .last30Days: "Last 30 Days"
         case .last90Days: "Last 90 Days"
         case .allTime: "All Time"
+        }
+    }
+
+    var displayName: String {
+        switch self {
+        case .last7Days: String(localized: "Last 7 Days")
+        case .last30Days: String(localized: "Last 30 Days")
+        case .last90Days: String(localized: "Last 90 Days")
+        case .allTime: String(localized: "All Time")
+        }
+    }
+
+    /// The label on the segmented control, short enough for four to share a row.
+    var shortName: String {
+        switch self {
+        case .last7Days: String(localized: "7 days")
+        case .last30Days: String(localized: "30 days")
+        case .last90Days: String(localized: "90 days")
+        case .allTime: String(localized: "All time")
+        }
+    }
+
+    /// The big figure in the export hero.
+    var figure: (value: String, unit: String) {
+        switch self {
+        case .last7Days: ("7", String(localized: "days"))
+        case .last30Days: ("30", String(localized: "days"))
+        case .last90Days: ("90", String(localized: "days"))
+        case .allTime: (String(localized: "All"), String(localized: "time"))
         }
     }
 

@@ -120,7 +120,7 @@ final class AccountabilityViewModel {
 
     var formattedPS5Time: String {
         let formatter = DateFormatter()
-        formatter.dateFormat = "h:mm a"
+        formatter.dateFormat = String(localized: "h:mm a", comment: "DATE_FORMAT")
         return formatter.string(from: ps5TimeToday)
     }
 
@@ -132,9 +132,9 @@ final class AccountabilityViewModel {
         let hours = Int(timeToPS5) / 3600
         let minutes = (Int(timeToPS5) % 3600) / 60
         if hours > 0 {
-            return "\(hours)h \(minutes)m"
+            return String(localized: "\(hours)h \(minutes)m")
         }
-        return "\(minutes)m"
+        return String(localized: "\(minutes)m")
     }
 
     var formattedFocusTimer: String {
@@ -236,10 +236,12 @@ final class AccountabilityViewModel {
 
     // Per MODULE_ACCOUNTABILITY.md — manual completion flow.
 
+    @discardableResult
     func completeItem(
         _ progress: NonNegotiableProgress,
         modelContext: ModelContext
-    ) {
+    ) -> NonNegotiableUndo {
+        let undo = makeUndo(for: progress)
         engine.updateProgress(
             progress: progress,
             newValue: progress.targetValue,
@@ -254,13 +256,16 @@ final class AccountabilityViewModel {
         refreshProgressItems()
         checkForUnlock(modelContext: modelContext)
         NotificationCenter.default.post(name: .tempoNonNegotiableChanged, object: nil)
+        return undo
     }
 
+    @discardableResult
     func updateItemProgress(
         _ progress: NonNegotiableProgress,
         value: Double,
         modelContext: ModelContext
-    ) {
+    ) -> NonNegotiableUndo {
+        let undo = makeUndo(for: progress)
         let wasCompleted = progress.isCompleted
 
         engine.updateProgress(
@@ -277,16 +282,38 @@ final class AccountabilityViewModel {
         refreshProgressItems()
         checkForUnlock(modelContext: modelContext)
         NotificationCenter.default.post(name: .tempoNonNegotiableChanged, object: nil)
+        return undo
     }
 
+    @discardableResult
     func skipItem(
         _ progress: NonNegotiableProgress,
         modelContext: ModelContext
-    ) {
+    ) -> NonNegotiableUndo {
+        let undo = makeUndo(for: progress)
         engine.skipNonNegotiable(progress: progress, modelContext: modelContext)
 
         refreshProgressItems()
         checkForUnlock(modelContext: modelContext)
+        NotificationCenter.default.post(name: .tempoNonNegotiableChanged, object: nil)
+        return undo
+    }
+
+    // MARK: - Undo
+
+    /// Reads what completing or skipping `progress` is about to change.
+    private func makeUndo(for progress: NonNegotiableProgress) -> NonNegotiableUndo {
+        NonNegotiableUndo(
+            progress: progress,
+            accountability: accountability,
+            habitStreak: progress.nonNegotiable.flatMap { habitStreaks[$0.type] }
+        )
+    }
+
+    /// Takes back a completion or a skip, and anything it set off (the unlock, the streak).
+    func undo(_ undo: NonNegotiableUndo, modelContext: ModelContext) {
+        undo.apply(modelContext: modelContext)
+        refreshProgressItems()
         NotificationCenter.default.post(name: .tempoNonNegotiableChanged, object: nil)
     }
 
@@ -380,7 +407,7 @@ final class AccountabilityViewModel {
             FocusTimerActivityManager.shared.start(
                 sessionID: sessionID,
                 phaseEndsAt: phaseEndsAt,
-                phaseLabel: "FOCUS TIME",
+                phaseLabel: String(localized: "FOCUS TIME"),
                 progress: 0,
                 subject: subject,
                 sessionIndex: sessionIndex,
@@ -447,19 +474,32 @@ final class AccountabilityViewModel {
         syncFocusTimerLiveSurfaces()
     }
 
-    func cancelFocus(modelContext: ModelContext) {
+    /// Stops the timer. The default keeps a session that ran more than 5 minutes
+    /// (STATE_MACHINES.md Section 2: any active state to cancelled saves the partial),
+    /// which is what the Watch's Stop does. `keepingPartial: false` is the user's own
+    /// "Stop & Discard": the session that is running goes, unless a pomodoro of it is
+    /// already finished, which was saved and counted when it ended and stays.
+    func cancelFocus(modelContext: ModelContext, keepingPartial: Bool = true, now: Date = Date()) {
         focusTimerTask?.cancel()
 
-        // Save partial if > 5 min
-        // Per STATE_MACHINES.md Section 2: Any active → cancelled (save partial if > 5 min)
         if let session = currentStudySession, let start = focusStartDate {
-            let elapsed = Date().timeIntervalSince(start)
-            if elapsed > 5 * 60 {
-                session.endTime = Date()
-                session.durationMinutes = Int(elapsed / 60)
-                session.distractions = distractionCount
-                try? modelContext.save()
-            } else {
+            let elapsed = now.timeIntervalSince(start)
+            if keepingPartial {
+                if elapsed > 5 * 60 {
+                    session.endTime = now
+                    // A pomodoro that already finished saved its own minutes (the ones counted
+                    // toward today); a break or a half-done next one must not stretch them.
+                    if session.completedPomodoros == 0 {
+                        session.durationMinutes = Int(elapsed / 60)
+                    }
+                    session.distractions = distractionCount
+                    session.focusScore = computeFocusScore(for: session)
+                    try? modelContext.save()
+                } else if session.completedPomodoros == 0 {
+                    modelContext.delete(session)
+                    try? modelContext.save()
+                }
+            } else if session.completedPomodoros == 0 {
                 modelContext.delete(session)
                 try? modelContext.save()
             }
@@ -777,6 +817,7 @@ final class AccountabilityViewModel {
         }
 
         let remaining = totalCount - completedCount
+        let tasksText = String(localized: "\(remaining) tasks")
         let streakDays = overallStreak?.currentCount ?? 0
 
         // Calculate historical study start time (placeholder: default 2 PM)
@@ -796,9 +837,9 @@ final class AccountabilityViewModel {
             let nudgeTime = now.addingTimeInterval(30 * 60) // 30 min from now
             if nudgeTime < ps5Time {
                 let message = if streakDays > 5 {
-                    "You're behind on study today. \(studyRemainingMin)min target. Your \(streakDays)-day streak needs this."
+                    String(localized: "You're behind on study today. \(studyRemainingMin)min target. Your \(streakDays)-day streak needs this.")
                 } else {
-                    "You haven't started studying yet. \(studyRemainingMin)min left to hit your target. Open Tempo and start a timer."
+                    String(localized: "You haven't started studying yet. \(studyRemainingMin)min left to hit your target. Open Tempo and start a timer.")
                 }
                 notificationService.scheduleAccountabilityEscalation(
                     tier: .gentle,
@@ -816,7 +857,8 @@ final class AccountabilityViewModel {
         // Gentle reminder at 50% time remaining (if less than half done)
         let completionPct = Double(completedCount) / Double(totalCount)
         if completionPct < 0.5, halfwayPoint > now.addingTimeInterval(60) {
-            let body = "\(remaining) task\(remaining == 1 ? "" : "s") remaining. \(formatTimeInterval(timeToPS5 * 0.5)) left. You've got time, but don't waste it."
+            let timeLeft = formatTimeInterval(timeToPS5 * 0.5)
+            let body = String(localized: "\(tasksText) remaining. \(timeLeft) left. You've got time, but don't waste it.")
             notificationService.scheduleAccountabilityEscalation(
                 tier: .gentle,
                 time: halfwayPoint,
@@ -826,11 +868,12 @@ final class AccountabilityViewModel {
 
         // Firm at 25% time remaining
         if completionPct < 0.75, quarterPoint > now.addingTimeInterval(60) {
-            var body = "\(remaining) task\(remaining == 1 ? "" : "s") incomplete. \(formatTimeInterval(timeToPS5 * 0.25)) left."
+            let timeLeft = formatTimeInterval(timeToPS5 * 0.25)
+            var body = String(localized: "\(tasksText) incomplete. \(timeLeft) left.")
             if studyRemainingMin > 0 {
-                body += " Study: \(studyRemainingMin)min to go."
+                body += " " + String(localized: "Study: \(studyRemainingMin)min to go.")
             }
-            body += " Time is running."
+            body += " " + String(localized: "Time is running.")
             notificationService.scheduleAccountabilityEscalation(
                 tier: .firm,
                 time: quarterPoint,
@@ -840,10 +883,11 @@ final class AccountabilityViewModel {
 
         // Urgent at 10% time remaining
         if completionPct < 1.0, tenPercentPoint > now.addingTimeInterval(60) {
+            let timeLeft = formatTimeInterval(timeToPS5 * 0.1)
             let body = if streakDays > 3 {
-                "Your \(streakDays)-day streak dies in \(formatTimeInterval(timeToPS5 * 0.1)). \(remaining) task\(remaining == 1 ? "" : "s") left. DO IT NOW."
+                String(localized: "Your \(streakDays)-day streak dies in \(timeLeft). \(tasksText) left. DO IT NOW.")
             } else {
-                "\(formatTimeInterval(timeToPS5 * 0.1)) until PS5 time. \(remaining) task\(remaining == 1 ? "" : "s") undone. This is it."
+                String(localized: "\(timeLeft) until PS5 time. \(tasksText) undone. This is it.")
             }
             notificationService.scheduleAccountabilityEscalation(
                 tier: .urgent,
@@ -887,9 +931,9 @@ final class AccountabilityViewModel {
         let hours = Int(interval) / 3600
         let minutes = (Int(interval) % 3600) / 60
         if hours > 0 {
-            return "\(hours)h \(minutes)m"
+            return String(localized: "\(hours)h \(minutes)m")
         }
-        return "\(minutes)m"
+        return String(localized: "\(minutes)m")
     }
 
     // MARK: - End of Day
@@ -1019,17 +1063,17 @@ extension AccountabilityViewModel: LiveActivityParticipant {
     private func focusActivityPhaseLabel() -> String {
         switch focusState {
         case .onBreak:
-            "BREAK"
+            String(localized: "BREAK")
         case .longBreak:
-            "LONG BREAK"
+            String(localized: "LONG BREAK")
         case let .paused(previous):
             switch previous {
-            case .onBreak: "BREAK"
-            case .longBreak: "LONG BREAK"
-            case .focusing: "FOCUS TIME"
+            case .onBreak: String(localized: "BREAK")
+            case .longBreak: String(localized: "LONG BREAK")
+            case .focusing: String(localized: "FOCUS TIME")
             }
         default:
-            "FOCUS TIME"
+            String(localized: "FOCUS TIME")
         }
     }
 

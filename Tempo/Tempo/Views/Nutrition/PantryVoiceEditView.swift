@@ -21,6 +21,8 @@ struct PantryVoiceEditView: View {
     private var modelContext
     @Environment(\.dismiss)
     private var dismiss
+    @Environment(\.tideMood)
+    private var mood
 
     @State private var transcriber = VoiceTranscriber()
 
@@ -37,7 +39,7 @@ struct PantryVoiceEditView: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: TempoSpacing.xl) {
+            VStack(spacing: Tide.s5) {
                 switch phase {
                 case .idle,
                      .recording:
@@ -51,8 +53,8 @@ struct PantryVoiceEditView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .padding(TempoSpacing.screenEdge)
-            .background(Color.tempoBgPrimary)
+            .padding(Tide.edge)
+            .kitchenPage()
             .navigationTitle("Pantry Voice Edit")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -78,42 +80,49 @@ struct PantryVoiceEditView: View {
     // MARK: - Mic
 
     private var micSection: some View {
-        VStack(spacing: TempoSpacing.xl) {
+        VStack(spacing: Tide.s5) {
             Spacer()
             Text(transcriber.isListening
-                ? "Listening… say what changed, then tap stop"
-                : "\"I'm out of rice\", \"I used half the chicken\", \"move the salmon to the freezer\"")
-                .font(.tempoHeadline)
-                .foregroundStyle(Color.tempoTextSecondary)
+                ? String(localized: "Listening… say what changed, then tap stop")
+                : String(localized: "\"I'm out of rice\", \"I used half the chicken\", \"move the salmon to the freezer\""))
+                .font(Tide.title2)
+                .foregroundStyle(Tide.text)
                 .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
 
             Button {
                 Task { await toggleRecording() }
             } label: {
                 Image(systemName: transcriber.isListening ? "stop.fill" : "mic.fill")
-                    .font(.system(size: 36, weight: .bold))
-                    .foregroundStyle(Color.tempoTextInverse)
-                    .frame(width: 96, height: 96)
-                    .background(transcriber.isListening ? Color.tempoError : Color.tempoSignal)
-                    .clipShape(Circle())
+                    .font(Tide.largeTitle)
+                    .foregroundStyle(Tide.ink)
+                    .frame(width: Tide.Kitchen.verdictDial, height: Tide.Kitchen.verdictDial)
+                    .glassEffect(
+                        .regular.tint(transcriber.isListening ? Tide.danger : mood.accent).interactive(),
+                        in: .circle
+                    )
+                    .contentTransition(.symbolEffect(.replace))
+                    .background {
+                        KitchenListeningRing(active: transcriber.isListening, tint: Tide.danger)
+                    }
             }
             .buttonStyle(.plain)
+            .padding(.vertical, Tide.s6)
+            .sensoryFeedback(.impact, trigger: transcriber.isListening)
+            .accessibilityLabel(transcriber.isListening ? String(localized: "Stop listening") : String(localized: "Start listening"))
 
             if !transcriber.transcribedText.isEmpty {
                 Text(transcriber.transcribedText)
-                    .font(.tempoBody)
-                    .foregroundStyle(Color.tempoTextPrimary)
+                    .font(Tide.body)
+                    .foregroundStyle(Tide.text)
                     .multilineTextAlignment(.center)
-                    .padding(TempoSpacing.cardPadding)
                     .frame(maxWidth: .infinity)
-                    .background(Color.tempoSurfaceCard)
-                    .clipShape(RoundedRectangle(cornerRadius: TempoRadius.xxxl, style: .continuous))
+                    .tideCard(padding: Tide.s4)
             }
 
             if let err = transcriber.error {
-                Text(err)
-                    .font(.tempoCaption1)
-                    .foregroundStyle(Color.tempoError)
+                KitchenNotice(systemImage: "exclamationmark.triangle.fill", text: err, tint: Tide.danger)
             }
             Spacer()
         }
@@ -134,12 +143,12 @@ struct PantryVoiceEditView: View {
     private func runParse(_ rawTranscript: String) {
         let transcript = rawTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !transcript.isEmpty else {
-            phase = .failed("I didn't catch anything. Tap the mic and try again.")
+            phase = .failed(String(localized: "I didn't catch anything. Tap the mic and try again."))
             return
         }
         let parsed = VoicePantryEditParser.parse(transcript)
         guard !parsed.isEmpty else {
-            phase = .failed("Didn't recognize an edit in that. Try \"I'm out of X\" or \"move X to the freezer\".")
+            phase = .failed(String(localized: "Didn't recognize an edit in that. Try \"I'm out of X\" or \"move X to the freezer\"."))
             return
         }
         intents = parsed
@@ -149,53 +158,81 @@ struct PantryVoiceEditView: View {
     // MARK: - Confirm (shown BEFORE anything is applied)
 
     private var confirmSection: some View {
-        VStack(alignment: .leading, spacing: TempoSpacing.md) {
-            Text("Confirm these changes")
-                .font(.tempoTitle3)
-                .foregroundStyle(Color.tempoTextPrimary)
+        VStack(alignment: .leading, spacing: Tide.s3) {
+            TideSectionLabel(title: String(localized: "Confirm these changes"), trailing: String(localized: "\(intents.count) to apply"))
             Text("Nothing has been changed yet.")
-                .font(.tempoCaption1)
-                .foregroundStyle(Color.tempoTextTertiary)
+                .font(Tide.caption)
+                .foregroundStyle(Tide.text3)
 
             ScrollView {
-                VStack(alignment: .leading, spacing: TempoSpacing.sm) {
+                VStack(alignment: .leading, spacing: Tide.s2) {
                     ForEach(Array(intents.enumerated()), id: \.offset) { _, intent in
-                        Text(describe(intent))
-                            .font(.tempoBody)
-                            .foregroundStyle(Color.tempoTextPrimary)
-                            .padding(TempoSpacing.cardPadding)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(Color.tempoSurfaceCard)
-                            .clipShape(RoundedRectangle(cornerRadius: TempoRadius.lg, style: .continuous))
+                        HStack(spacing: Tide.s3) {
+                            Image(systemName: icon(for: intent))
+                                .font(Tide.bodyStrong)
+                                .foregroundStyle(tint(for: intent))
+                                .frame(width: Tide.Kitchen.tile, height: Tide.Kitchen.tile)
+                                .background(Tide.fill, in: .rect(cornerRadius: Tide.controlRadius))
+                                .accessibilityHidden(true)
+                            Text(describe(intent))
+                                .font(Tide.headline)
+                                .foregroundStyle(Tide.text)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 0)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .tideCard(padding: Tide.s4, radius: Tide.tileRadius)
                     }
                 }
             }
+            .scrollIndicators(.hidden)
 
             Button {
                 applyIntents()
             } label: {
-                Text("Apply \(intents.count) change\(intents.count == 1 ? "" : "s")")
+                Text(String(localized: "Apply \(intents.count) changes"))
             }
-            .buttonStyle(.tempoPrimary)
+            .buttonStyle(.tidePrimary)
+        }
+    }
+
+    private func tint(for intent: PantryEditIntent) -> Color {
+        if case .discard = intent {
+            return Tide.danger
+        }
+        return mood.accent
+    }
+
+    private func icon(for intent: PantryEditIntent) -> String {
+        switch intent {
+        case .markDepleted: "cart.badge.plus"
+        case .decrement: "minus.circle"
+        case .move: "arrow.right.circle"
+        case .discard: "trash"
         }
     }
 
     private func describe(_ intent: PantryEditIntent) -> String {
         switch intent {
         case let .markDepleted(rawName):
-            "Mark \(rawName) as out, add to grocery list"
+            String(localized: "Mark \(rawName) as out, add to grocery list")
         case let .decrement(rawName, fraction):
-            fraction >= 1 ? "Used up \(rawName)" : "Used half of \(rawName)"
+            fraction >= 1 ? String(localized: "Used up \(rawName)") : String(localized: "Used half of \(rawName)")
         case let .move(rawName, location):
-            "Move \(rawName) to the \(location.rawValue)"
+            switch location {
+            case .fridge: String(localized: "Move \(rawName) to the fridge")
+            case .freezer: String(localized: "Move \(rawName) to the freezer")
+            case .pantry: String(localized: "Move \(rawName) to the pantry")
+            case .cupboard: String(localized: "Move \(rawName) to the cupboard")
+            }
         case let .discard(rawName):
-            "Throw out \(rawName)"
+            String(localized: "Throw out \(rawName)")
         }
     }
 
     private func applyIntents() {
         guard let service = viewModel.pantryService else {
-            phase = .failed("Pantry isn't ready yet.")
+            phase = .failed(String(localized: "Pantry isn't ready yet."))
             return
         }
         let results = VoicePantryEditApplier.apply(intents, pantryService: service, modelContext: modelContext)
@@ -208,22 +245,22 @@ struct PantryVoiceEditView: View {
     @State private var appliedSummaries: [String] = []
 
     private var appliedSection: some View {
-        VStack(spacing: TempoSpacing.lg) {
+        VStack(spacing: Tide.s4) {
             Spacer()
-            Image(systemName: "checkmark.circle.fill")
-                .font(.system(size: 40))
-                .foregroundStyle(Color.tempoSuccess)
+            KitchenHeroDisc(systemImage: "checkmark.circle.fill", tint: Tide.Kitchen.good)
+                .symbolEffect(.bounce, value: appliedSummaries.count)
             ForEach(appliedSummaries, id: \.self) { summary in
                 Text(summary)
-                    .font(.tempoBody)
-                    .foregroundStyle(Color.tempoTextSecondary)
+                    .font(Tide.body)
+                    .foregroundStyle(Tide.text2)
                     .multilineTextAlignment(.center)
             }
             Button("Done") {
                 transcriber.stop()
                 dismiss()
             }
-            .buttonStyle(.tempoPrimary)
+            .buttonStyle(.tidePrimary)
+            .padding(.top, Tide.s2)
             Spacer()
         }
     }
@@ -231,19 +268,13 @@ struct PantryVoiceEditView: View {
     // MARK: - Failure
 
     private func failureSection(_ message: String) -> some View {
-        VStack(spacing: TempoSpacing.lg) {
+        VStack {
             Spacer()
-            Image(systemName: "exclamationmark.triangle")
-                .font(.system(size: 36))
-                .foregroundStyle(Color.tempoWarning)
-            Text(message)
-                .font(.tempoBody)
-                .foregroundStyle(Color.tempoTextSecondary)
-                .multilineTextAlignment(.center)
-            Button("Try again") {
-                phase = .idle
-            }
-            .buttonStyle(.tempoPrimary)
+            KitchenFailure(
+                title: String(localized: "That didn't work"),
+                message: message,
+                retry: { phase = .idle }
+            )
             Spacer()
         }
     }

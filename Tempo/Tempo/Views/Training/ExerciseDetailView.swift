@@ -6,7 +6,6 @@
 //
 //
 
-import Charts
 import SwiftData
 import SwiftUI
 
@@ -27,9 +26,14 @@ struct ExerciseDetailView: View {
     private var allSettings: [UserSettings]
     @State
     private var chartRange: ChartRange = .thirtyDays
+    /// The chart's scrub position (nil = nothing held).
+    @State
+    private var scrubDate: Date?
     /// §10.6 — delete confirmation for custom exercises.
     @State
     private var showDeleteConfirm = false
+    @Environment(\.offerExerciseUndo)
+    private var offerExerciseUndo
     /// §10.6/§1 — blocks the delete when the exercise is in today's
     /// unfinished plan (deleting it mid-plan would nullify a slot the active
     /// session is about to read).
@@ -49,6 +53,15 @@ struct ExerciseDetailView: View {
         case ninetyDays = "90D"
         case all = "ALL"
 
+        /// The chip label; the raw value stays the English identifier.
+        var label: String {
+            switch self {
+            case .thirtyDays: String(localized: "30D", comment: "Chart range chip: last 30 days")
+            case .ninetyDays: String(localized: "90D", comment: "Chart range chip: last 90 days")
+            case .all: String(localized: "ALL", comment: "Chart range chip: everything")
+            }
+        }
+
         var days: Int? {
             switch self {
             case .thirtyDays: 30
@@ -59,54 +72,57 @@ struct ExerciseDetailView: View {
     }
 
     var body: some View {
-        ScrollView(.vertical, showsIndicators: false) {
-            VStack(spacing: TempoSpacing.xl) {
-                // Demo area placeholder
-                // Per WIREFRAMES.md Screen 20 — 200pt demo area
-                demoArea
+        TrainPlanPage {
+            // Demo area placeholder
+            // Per WIREFRAMES.md Screen 20 — 200pt demo area
+            demoArea
 
-                // Exercise name
-                Text(exercise.name.uppercased())
-                    .font(.tempoTitle1)
-                    .foregroundStyle(Color.tempoTextPrimary)
+            // Exercise name
+            Text(exercise.name)
+                .accessibilityLabel(exercise.name.uppercased())
+                .font(Tide.title)
+                .foregroundStyle(Tide.text)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+
+            // Info pills
+            // Per WIREFRAMES.md Screen 20 — muscle group, equipment, compound/isolation
+            infoPills
+
+            // Secondary muscles
+            if !exercise.secondaryMuscles.isEmpty {
+                Text("Secondary: \(exercise.secondaryMuscles.map(\.displayName).joined(separator: ", "))")
+                    .font(Tide.caption)
+                    .foregroundStyle(Tide.text2)
                     .multilineTextAlignment(.center)
-
-                // Info pills
-                // Per WIREFRAMES.md Screen 20 — muscle group, equipment, compound/isolation
-                infoPills
-
-                // Secondary muscles
-                if !exercise.secondaryMuscles.isEmpty {
-                    Text("Secondary: \(exercise.secondaryMuscles.map(\.displayName).joined(separator: ", "))")
-                        .font(.tempoCaption1)
-                        .foregroundStyle(Color.tempoTextSecondary)
-                }
-
-                // Stats card
-                // Per WIREFRAMES.md Screen 20 — YOUR STATS section
-                statsCard
-
-                // Progress chart
-                // Per WIREFRAMES.md Screen 20 — e1RM line chart with time range picker
-                progressChart
-
-                // Instructions
-                if let instructions = exercise.instructions, !instructions.isEmpty {
-                    instructionsSection(instructions)
-                }
-
-                // Coaching cues
-                if !exercise.cues.isEmpty {
-                    cuesSection
-                }
-
-                // Rest timer customization
-                restTimerSection
             }
-            .padding(.horizontal, TempoSpacing.screenEdge)
-            .padding(.bottom, TempoSpacing.bottomSafe + TempoSpacing.xxxxxl)
+
+            // Technique: the form guide for the common lifts (cues and common
+            // mistakes), else the library's own cues. Above the numbers, since
+            // it is what you want in front of you before the bar is loaded.
+            if let technique = ExerciseTechniqueLibrary.technique(for: exercise) {
+                techniqueSection(technique)
+            } else if !exercise.cues.isEmpty {
+                cuesSection
+            }
+
+            // Stats card
+            // Per WIREFRAMES.md Screen 20 — YOUR STATS section
+            statsCard
+
+            // Progress chart
+            // Per WIREFRAMES.md Screen 20 — e1RM line chart with time range picker
+            progressChart
+
+            // Instructions
+            if let instructions = exercise.instructions, !instructions.isEmpty {
+                instructionsSection(instructions)
+            }
+
+            // Rest timer customization
+            restTimerSection
         }
-        .background(Color.tempoBgPrimary)
+        .tidePage()
         .navigationTitle(exercise.name)
         .navigationBarTitleDisplayMode(.inline)
         // §10.6 — custom exercises can be deleted; seeded library ones can't.
@@ -116,6 +132,9 @@ struct ExerciseDetailView: View {
                     Button(role: .destructive) {
                         if isInTodaysActivePlan {
                             showActivePlanBlock = true
+                        } else if offerExerciseUndo != nil {
+                            // Undo is on offer, so no question first.
+                            deleteCustomExercise()
                         } else {
                             showDeleteConfirm = true
                         }
@@ -165,9 +184,11 @@ struct ExerciseDetailView: View {
         guard exercise.isCustom, !isInTodaysActivePlan else {
             return
         }
+        let snapshot = ExerciseSnapshot(exercise)
         modelContext.delete(exercise)
         modelContext.saveOrAlert("exercise")
         HapticManager.notification(.success)
+        offerExerciseUndo?(snapshot)
         dismiss()
     }
 
@@ -177,13 +198,11 @@ struct ExerciseDetailView: View {
 
     private var demoArea: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: TempoRadius.xxxl, style: .continuous)
-                .fill(Color.tempoSurfaceCard)
-
             ExerciseImageView(exercise: exercise, style: .hero)
         }
-        .frame(height: 200)
-        .clipShape(RoundedRectangle(cornerRadius: TempoRadius.xxxl, style: .continuous))
+        .frame(maxWidth: .infinity)
+        .frame(height: TideTrain.demo)
+        .clipShape(RoundedRectangle(cornerRadius: Tide.cardRadius, style: .continuous))
     }
 
     // MARK: - Info Pills
@@ -191,14 +210,24 @@ struct ExerciseDetailView: View {
     // Per WIREFRAMES.md Screen 20 — 24pt height pill chips
 
     private var infoPills: some View {
-        VStack(spacing: TempoSpacing.sm) {
-            HStack(spacing: TempoSpacing.sm) {
-                infoPill(exercise.muscleGroup.displayName)
-                infoPill(equipmentLabel)
-                infoPill(exercise.isCompound ? "Compound" : "Isolation")
+        VStack(spacing: Tide.s3) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: Tide.s2) {
+                    pillRow
+                }
+                VStack(spacing: Tide.s2) {
+                    pillRow
+                }
             }
             beginnerExplainer
         }
+    }
+
+    @ViewBuilder
+    private var pillRow: some View {
+        TrainTag(text: exercise.muscleGroup.displayName, color: Color.accentColor)
+        TrainTag(text: equipmentLabel)
+        TrainTag(text: exercise.isCompound ? String(localized: "Compound") : String(localized: "Isolation"))
     }
 
     /// Plain-language one-liner for whichever pills are most likely to confuse
@@ -210,48 +239,40 @@ struct ExerciseDetailView: View {
     private var beginnerExplainer: some View {
         let equipmentTip = equipmentExplainer
         let movementTip = exercise.isCompound
-            ? "Compound — works multiple muscle groups at once. Heaviest, most efficient lifts."
-            : "Isolation — targets one muscle. Lighter, used for shaping or weak points."
-        VStack(alignment: .leading, spacing: 2) {
+            ? String(localized: "Compound — works multiple muscle groups at once. Heaviest, most efficient lifts.")
+            : String(localized: "Isolation — targets one muscle. Lighter, used for shaping or weak points.")
+        VStack(alignment: .leading, spacing: Tide.hair) {
             if let equipmentTip {
                 Text(equipmentTip)
-                    .font(.tempoCaption2)
-                    .foregroundStyle(Color.tempoTextTertiary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .font(Tide.caption)
+                    .foregroundStyle(Tide.text3)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity)
             }
             Text(movementTip)
-                .font(.tempoCaption2)
-                .foregroundStyle(Color.tempoTextTertiary)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .font(Tide.caption)
+                .foregroundStyle(Tide.text3)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity)
         }
     }
 
     private var equipmentExplainer: String? {
         switch exercise.equipment {
-        case .barbell: "Barbell — long metal bar you load with plates on each end. Used for the heaviest lifts."
-        case .dumbbell: "Dumbbell — short handheld weights, one per hand. Better for balance and one-arm work."
-        case .cable: "Cable — adjustable pulley with a handle. Constant tension through the whole movement."
-        case .machine: "Machine — fixed path with selectable weight stack. Easier to learn; safer for going heavy alone."
-        case .bodyweight: "Bodyweight — no equipment, you ARE the load. Scales by adjusting leverage or reps."
-        case .kettlebell: "Kettlebell — ball-shaped weight with a handle. Great for swings and ballistic moves."
-        case .resistanceBand: "Band — elastic; tension increases as you stretch it. Light option for assistance or warm-ups."
-        case .smithMachine: "Smith Machine — barbell locked on vertical rails. Stable, but limits natural movement path."
-        case .ezBar: "EZ Bar — short curved barbell. Easier on the wrists for curls and skullcrushers."
-        case .trapBar: "Trap Bar — hexagonal bar you stand inside. Easier-on-the-back deadlift variant."
-        case .pullUpBar: "Pull-Up Bar — overhead bar. Hang and pull yourself up; the canonical upper-body bodyweight test."
-        case .bench: "Bench — flat or adjustable padded bench. Lets you press, row, or step up from a stable base."
+        case .barbell: String(localized: "Barbell — long metal bar you load with plates on each end. Used for the heaviest lifts.")
+        case .dumbbell: String(localized: "Dumbbell — short handheld weights, one per hand. Better for balance and one-arm work.")
+        case .cable: String(localized: "Cable — adjustable pulley with a handle. Constant tension through the whole movement.")
+        case .machine: String(localized: "Machine — fixed path with selectable weight stack. Easier to learn; safer for going heavy alone.")
+        case .bodyweight: String(localized: "Bodyweight — no equipment, you ARE the load. Scales by adjusting leverage or reps.")
+        case .kettlebell: String(localized: "Kettlebell — ball-shaped weight with a handle. Great for swings and ballistic moves.")
+        case .resistanceBand: String(localized: "Band — elastic; tension increases as you stretch it. Light option for assistance or warm-ups.")
+        case .smithMachine: String(localized: "Smith Machine — barbell locked on vertical rails. Stable, but limits natural movement path.")
+        case .ezBar: String(localized: "EZ Bar — short curved barbell. Easier on the wrists for curls and skullcrushers.")
+        case .trapBar: String(localized: "Trap Bar — hexagonal bar you stand inside. Easier-on-the-back deadlift variant.")
+        case .pullUpBar: String(localized: "Pull-Up Bar — overhead bar. Hang and pull yourself up; the canonical upper-body bodyweight test.")
+        case .bench: String(localized: "Bench — flat or adjustable padded bench. Lets you press, row, or step up from a stable base.")
         case .none: nil
         }
-    }
-
-    private func infoPill(_ text: String) -> some View {
-        Text(text)
-            .font(.tempoCaption2)
-            .foregroundStyle(Color.tempoTextSecondary)
-            .padding(.horizontal, TempoSpacing.sm)
-            .frame(height: 24)
-            .background(Color.tempoSurfaceElevated)
-            .clipShape(Capsule())
     }
 
     // MARK: - Stats Card
@@ -268,66 +289,56 @@ struct ExerciseDetailView: View {
         let volume30d = thirtyDayHistory.reduce(0.0) { $0 + $1.totalVolume }
         let sessions30d = thirtyDayHistory.count
 
-        return VStack(alignment: .leading, spacing: TempoSpacing.md) {
-            Text("YOUR STATS")
-                .font(.tempoHeadline)
-                .foregroundStyle(Color.tempoTextPrimary)
-
-            LazyVGrid(columns: [
-                GridItem(.flexible(), spacing: TempoSpacing.sm),
-                GridItem(.flexible(), spacing: TempoSpacing.sm),
-            ], spacing: TempoSpacing.sm) {
-                statItem(
-                    label: "Current 1RM",
-                    value: current1RM
-                        .map { WeightFormat.text(kg: $0, unit: weightUnit) } ?? "—"
+        return TrainPlanCard(label: String(localized: "Your stats")) {
+            // The one number the lift is judged by leads, larger than the rest.
+            TrainStat(
+                value: current1RM.map { WeightFormat.text(kg: $0, unit: weightUnit) } ?? "—",
+                label: String(localized: "Current 1RM"),
+                size: Tide.numeralM,
+                explainer: TrainExplainers.currentE1RM
+            )
+            if history.isEmpty {
+                Text("No sets logged yet. Your numbers fill in after your first session.")
+                    .font(Tide.caption)
+                    .foregroundStyle(Tide.text3)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            TrainStatGrid(minimum: TideTrain.statColumn * 1.4, rowSpacing: Tide.s4) {
+                TrainStat(
+                    value: bestSetText(bestSet),
+                    label: String(localized: "Best Set"),
+                    size: Tide.numeralS
                 )
-                statItem(
-                    label: "Best Set",
-                    value: bestSetText(bestSet)
+                TrainStat(
+                    value: volume30d > 0 ? formatVolume(volume30d) : "—",
+                    label: String(localized: "Volume (30d)"),
+                    size: Tide.numeralS,
+                    explainer: TrainExplainers.volume30
                 )
-                statItem(
-                    label: "Volume (30d)",
-                    value: volume30d > 0 ? formatVolume(volume30d) : "—"
-                )
-                statItem(
-                    label: "Sessions (30d)",
-                    value: sessions30d > 0 ? "\(sessions30d)" : "—"
+                TrainStat(
+                    value: sessions30d > 0 ? "\(sessions30d)" : "—",
+                    label: String(localized: "Sessions (30d)"),
+                    size: Tide.numeralS
                 )
             }
 
             // PR display
             if let allTimePR = exercise.allTimePR {
-                HStack(spacing: TempoSpacing.sm) {
+                HStack(spacing: Tide.s2) {
                     Image(systemName: "trophy.fill")
-                        .font(.tempoCaption1)
-                        .foregroundStyle(Color.tempoPRGold) // prGold
+                        .font(Tide.caption)
+                        .foregroundStyle(TideTrain.record) // prGold
+                        .accessibilityHidden(true)
 
                     Text(
                         "All-Time 1RM PR: \(WeightFormat.text(kg: allTimePR, unit: weightUnit))"
                     )
-                    .font(.tempoBody)
-                    .foregroundStyle(Color.tempoTextPrimary)
+                    .font(Tide.body)
+                    .foregroundStyle(Tide.text)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
-                .padding(.top, TempoSpacing.xs)
             }
         }
-        .padding(TempoSpacing.cardPadding)
-        .background(Color.tempoSurfaceCard)
-        .clipShape(RoundedRectangle(cornerRadius: TempoRadius.xxxl, style: .continuous))
-    }
-
-    private func statItem(label: String, value: String) -> some View {
-        VStack(alignment: .leading, spacing: TempoSpacing.xxs) {
-            Text(label)
-                .font(.tempoCaption2)
-                .foregroundStyle(Color.tempoTextTertiary)
-
-            Text(value)
-                .font(.tempoTitle3)
-                .foregroundStyle(Color.tempoTextPrimary)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     // MARK: - Progress Chart
@@ -339,55 +350,56 @@ struct ExerciseDetailView: View {
         let chartDays = ProgressLabMath.dailyBestE1RM(
             filteredHistory(for: chartRange).map { ($0.date, $0.estimated1RM) }
         )
+        let points = chartDays.map {
+            TrainPlanPoint(date: $0.date, value: WeightUnit.kg.convert($0.e1RM, to: weightUnit))
+        }
+        let shown = scrubDate.flatMap { target in
+            points.min { abs($0.date.timeIntervalSince(target)) < abs($1.date.timeIntervalSince(target)) }
+        } ?? points.last
 
-        return VStack(alignment: .leading, spacing: TempoSpacing.md) {
-            HStack {
-                Text("PROGRESS (e1RM)")
-                    .font(.tempoHeadline)
-                    .foregroundStyle(Color.tempoTextPrimary)
-
-                Spacer()
-
-                // Per WIREFRAMES.md Screen 20 — [ 30D | 90D | ALL ] picker
-                Picker("Range", selection: $chartRange) {
-                    ForEach(ChartRange.allCases, id: \.self) { range in
-                        Text(range.rawValue).tag(range)
-                    }
+        return TrainPlanCard {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .center, spacing: Tide.s3) {
+                    Text("Progress · e1RM").tideLabel()
+                    Spacer(minLength: Tide.s2)
+                    rangeTabs
+                        .frame(maxWidth: TideTrain.tabsCompact)
                 }
-                .pickerStyle(.segmented)
-                .frame(width: 160)
+                VStack(alignment: .leading, spacing: Tide.s2) {
+                    Text("Progress · e1RM").tideLabel()
+                    rangeTabs
+                }
             }
 
-            if chartDays.isEmpty {
-                VStack(spacing: TempoSpacing.sm) {
-                    Image(systemName: "chart.line.uptrend.xyaxis")
-                        .font(.system(size: 32))
-                        .foregroundStyle(Color.tempoTextTertiary)
-
-                    Text("No history yet")
-                        .font(.tempoCaption1)
-                        .foregroundStyle(Color.tempoTextSecondary)
+            if let shown {
+                HStack(alignment: .firstTextBaseline, spacing: Tide.s2) {
+                    TideNumber(
+                        "\(Int(shown.value.rounded()))",
+                        unit: weightUnit.abbreviation,
+                        size: Tide.numeralS,
+                        relativeTo: .title2,
+                        color: Color.accentColor
+                    )
+                    Spacer(minLength: Tide.s2)
+                    Text(shown.date.formatted(.dateTime.day().month(.abbreviated)))
+                        .font(Tide.caption)
+                        .foregroundStyle(Tide.text3)
                 }
-                .frame(maxWidth: .infinity)
-                .frame(height: 200)
+                TrainPlanTrendChart(points: points, scrub: $scrubDate)
             } else {
-                let data = TempoLineChartData<String>(
-                    id: "e1RM",
-                    label: "Estimated 1RM",
-                    color: Color.tempoSignal,
-                    points: chartDays.map { day in
-                        TempoLineChartData<String>.DataPoint(
-                            date: day.date,
-                            value: WeightUnit.kg.convert(day.e1RM, to: weightUnit)
-                        )
-                    }
-                )
-                TempoLineChart(data: [data], height: 200, axisDesiredCount: 4)
+                TrainEmptyCard(systemImage: "chart.line.uptrend.xyaxis", title: String(localized: "No history yet"))
             }
         }
-        .padding(TempoSpacing.cardPadding)
-        .background(Color.tempoSurfaceCard)
-        .clipShape(RoundedRectangle(cornerRadius: TempoRadius.xxxl, style: .continuous))
+    }
+
+    private var rangeTabs: some View {
+        TrainPlanTabs(
+            items: ChartRange.allCases.map { (tag: $0, label: $0.label) },
+            selection: $chartRange
+        )
+        .onChange(of: chartRange) {
+            scrubDate = nil
+        }
     }
 
     // MARK: - Instructions
@@ -395,70 +407,60 @@ struct ExerciseDetailView: View {
     // Per WIREFRAMES.md Screen 20 — Numbered step-by-step instructions
 
     private func instructionsSection(_ instructions: String) -> some View {
-        VStack(alignment: .leading, spacing: TempoSpacing.md) {
-            Text("INSTRUCTIONS")
-                .font(.tempoHeadline)
-                .foregroundStyle(Color.tempoTextPrimary)
-
+        TrainPlanCard(label: String(localized: "Instructions")) {
             Text(instructions)
-                .font(.tempoBody)
-                .foregroundStyle(Color.tempoTextSecondary)
+                .font(Tide.body)
+                .foregroundStyle(Tide.text2)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(TempoSpacing.cardPadding)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.tempoSurfaceCard)
-        .clipShape(RoundedRectangle(cornerRadius: TempoRadius.xxxl, style: .continuous))
+    }
+
+    // MARK: - Technique
+
+    private func techniqueSection(_ technique: ExerciseTechnique) -> some View {
+        TrainPlanCard(label: String(localized: "Technique")) {
+            ExerciseTechniqueLines(technique: technique)
+        }
+        .accessibilityIdentifier("exercise-technique")
     }
 
     // MARK: - Coaching Cues
 
+    /// The library's own cues, for a lift the form guide does not cover.
     private var cuesSection: some View {
-        VStack(alignment: .leading, spacing: TempoSpacing.md) {
-            Text("COACHING CUES")
-                .font(.tempoHeadline)
-                .foregroundStyle(Color.tempoTextPrimary)
-
+        TrainPlanCard(label: String(localized: "Coaching cues")) {
             ForEach(Array(exercise.cues.enumerated()), id: \.offset) { index, cue in
-                HStack(alignment: .top, spacing: TempoSpacing.sm) {
-                    Text("\(index + 1).")
-                        .font(.tempoCaption1)
-                        .foregroundStyle(Color.tempoTextTertiary)
-                        .frame(width: 20, alignment: .trailing)
+                HStack(alignment: .firstTextBaseline, spacing: Tide.s3) {
+                    Text("\(index + 1)")
+                        .font(TideTrain.figure(.caption, weight: .bold))
+                        .foregroundStyle(Color.accentColor)
+                        .frame(minWidth: Tide.s4, alignment: .trailing)
+                        .accessibilityHidden(true)
 
                     Text(cue)
-                        .font(.tempoBody)
-                        .foregroundStyle(Color.tempoTextSecondary)
+                        .font(Tide.body)
+                        .foregroundStyle(Tide.text2)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
-        .padding(TempoSpacing.cardPadding)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.tempoSurfaceCard)
-        .clipShape(RoundedRectangle(cornerRadius: TempoRadius.xxxl, style: .continuous))
     }
 
     // MARK: - Rest Timer Customization
 
     private var restTimerSection: some View {
-        VStack(alignment: .leading, spacing: TempoSpacing.md) {
-            Text("REST TIMER")
-                .font(.tempoHeadline)
-                .foregroundStyle(Color.tempoTextPrimary)
-
-            HStack {
+        TrainPlanCard(label: String(localized: "Rest timer")) {
+            HStack(alignment: .firstTextBaseline, spacing: Tide.s2) {
                 Text("Preferred rest between sets")
-                    .font(.tempoBody)
-                    .foregroundStyle(Color.tempoTextSecondary)
+                    .font(Tide.body)
+                    .foregroundStyle(Tide.text2)
 
-                Spacer()
+                Spacer(minLength: Tide.s2)
 
                 if let rest = exercise.preferredRestSeconds {
                     Text(formatRestDuration(rest))
-                        .font(.tempoBody)
-                        .fontWeight(.medium)
-                        .foregroundStyle(Color.tempoTextPrimary)
+                        .font(Tide.bodyStrong)
+                        .foregroundStyle(Tide.text)
                         .monospacedDigit()
                 }
             }
@@ -475,8 +477,8 @@ struct ExerciseDetailView: View {
                 step: 15
             ) {
                 Text(formatRestDuration(exercise.preferredRestSeconds ?? 90))
-                    .font(.tempoTitle3)
-                    .foregroundStyle(Color.tempoTextPrimary)
+                    .font(Tide.headline)
+                    .foregroundStyle(Tide.text)
                     .monospacedDigit()
             }
 
@@ -487,25 +489,24 @@ struct ExerciseDetailView: View {
                     modelContext.saveOrAlert("exercise")
                 } label: {
                     Text("Reset to Default")
-                        .font(.tempoCaption1)
-                        .foregroundStyle(Color.tempoTextTertiary)
+                        .font(Tide.caption)
+                        .foregroundStyle(Tide.text2)
+                        .frame(minHeight: Tide.hit)
+                        .contentShape(.rect)
                 }
             }
         }
-        .padding(TempoSpacing.cardPadding)
-        .background(Color.tempoSurfaceCard)
-        .clipShape(RoundedRectangle(cornerRadius: TempoRadius.xxxl, style: .continuous))
     }
 
     private func formatRestDuration(_ seconds: Int) -> String {
         let min = seconds / 60
         let sec = seconds % 60
         if min > 0, sec > 0 {
-            return "\(min)m \(sec)s"
+            return String(localized: "rest.duration.min-sec", defaultValue: "\(min)m \(sec)s", comment: "Rest time, minutes and seconds (the shared 48m tile keys stay short)")
         } else if min > 0 {
-            return "\(min)m"
+            return String(localized: "rest.duration.min", defaultValue: "\(min)m", comment: "Rest time in whole minutes")
         }
-        return "\(sec)s"
+        return String(localized: "rest.duration.sec", defaultValue: "\(sec)s", comment: "Rest time in seconds")
     }
 
     // MARK: - Helpers
@@ -536,79 +537,19 @@ struct ExerciseDetailView: View {
 
     private var equipmentLabel: String {
         switch exercise.equipment {
-        case .barbell: "Barbell"
-        case .dumbbell: "Dumbbell"
-        case .cable: "Cable"
-        case .machine: "Machine"
-        case .bodyweight: "Bodyweight"
-        case .kettlebell: "Kettlebell"
-        case .resistanceBand: "Band"
-        case .smithMachine: "Smith"
-        case .ezBar: "EZ Bar"
-        case .trapBar: "Trap Bar"
-        case .pullUpBar: "Pull-Up Bar"
-        case .bench: "Bench"
-        case .none: "None"
-        }
-    }
-}
-
-// MARK: - ExerciseDemoImage
-
-/// Reference photo for an exercise, loaded remotely from the bundled free-exercise-db
-/// map. `demoAsset` is a relative path (e.g. "Barbell_Bench_Press_-_Medium_Grip/0.jpg")
-/// served via jsDelivr and cached by URLCache. Falls back to a muscle-group SF Symbol
-/// when the exercise has no mapped image or the fetch fails. Shared by ExerciseDetailView
-/// (demo area) and ActiveWorkoutView (session header).
-struct ExerciseDemoImage: View {
-    let demoAsset: String?
-    let muscleGroup: MuscleGroup
-    var symbolSize: CGFloat = 48
-
-    /// jsDelivr CDN — rate-limit-friendly for repeated in-app fetches vs raw.githubusercontent.
-    private static let cdnBase = "https://cdn.jsdelivr.net/gh/yuhonas/free-exercise-db@main/exercises/"
-
-    private var url: URL? {
-        guard let demoAsset, !demoAsset.isEmpty else {
-            return nil
-        }
-        return URL(string: Self.cdnBase + demoAsset)
-    }
-
-    var body: some View {
-        if let url {
-            AsyncImage(url: url, transaction: Transaction(animation: .easeInOut(duration: 0.2))) { phase in
-                switch phase {
-                case let .success(image):
-                    image
-                        .resizable()
-                        .scaledToFit()
-                case .empty:
-                    ProgressView()
-                        .tint(Color.tempoTextTertiary)
-                case .failure:
-                    fallback
-                @unknown default:
-                    fallback
-                }
-            }
-        } else {
-            fallback
-        }
-    }
-
-    private var fallback: some View {
-        Image(systemName: fallbackSymbol)
-            .font(.system(size: symbolSize))
-            .foregroundStyle(Color.tempoTextTertiary)
-    }
-
-    private var fallbackSymbol: String {
-        switch muscleGroup {
-        case .core: "figure.core.training"
-        case .fullBody: "figure.strengthtraining.functional"
-        case .cardio: "figure.run"
-        default: "figure.strengthtraining.traditional"
+        case .barbell: String(localized: "Barbell")
+        case .dumbbell: String(localized: "Dumbbell")
+        case .cable: String(localized: "Cable")
+        case .machine: String(localized: "Machine")
+        case .bodyweight: String(localized: "Bodyweight")
+        case .kettlebell: String(localized: "Kettlebell")
+        case .resistanceBand: String(localized: "Band")
+        case .smithMachine: String(localized: "Smith")
+        case .ezBar: String(localized: "EZ Bar")
+        case .trapBar: String(localized: "Trap Bar")
+        case .pullUpBar: String(localized: "Pull-Up Bar")
+        case .bench: String(localized: "Bench")
+        case .none: String(localized: "None")
         }
     }
 }

@@ -31,6 +31,14 @@ private enum SupplementTimingMode: String, CaseIterable, Identifiable {
     var id: String {
         rawValue
     }
+
+    var displayName: String {
+        switch self {
+        case .auto: String(localized: "Auto")
+        case .anchor: String(localized: "Anchor")
+        case .fixed: String(localized: "Fixed time")
+        }
+    }
 }
 
 // MARK: - SupplementTimingSection
@@ -76,15 +84,15 @@ struct SupplementTimingSection: View {
 
     var body: some View {
         Section {
-            Picker("When", selection: $mode) {
-                ForEach(SupplementTimingMode.allCases) { option in
-                    Text(option.rawValue).tag(option)
+            // The three ways the time is decided, as the glass control the rest
+            // of the Kitchen uses. It floats on the field, so no row fill.
+            KitchenSegmented(options: Array(SupplementTimingMode.allCases), selection: $mode) { $0.displayName }
+                .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: Tide.s2, trailing: 0))
+                .listRowBackground(Color.clear)
+                .accessibilityIdentifier("supplementTimingMode")
+                .onChange(of: mode) { _, _ in
+                    applyMode()
                 }
-            }
-            .pickerStyle(.segmented)
-            .onChange(of: mode) { _, _ in
-                applyMode()
-            }
 
             switch mode {
             case .auto:
@@ -95,6 +103,7 @@ struct SupplementTimingSection: View {
                         Text(anchor.displayName).tag(anchor)
                     }
                 }
+                .listRowBackground(Tide.fill)
                 .onChange(of: selectedAnchor) { _, newValue in
                     supplement.timingAnchorOverride = newValue
                     supplement.pinnedMinutes = nil
@@ -102,6 +111,7 @@ struct SupplementTimingSection: View {
                 }
             case .fixed:
                 DatePicker("Time", selection: $fixedTime, displayedComponents: .hourAndMinute)
+                    .listRowBackground(Tide.fill)
                     .onChange(of: fixedTime) { _, newValue in
                         let parts = Calendar.current.dateComponents([.hour, .minute], from: newValue)
                         supplement.pinnedMinutes = (parts.hour ?? 8) * 60 + (parts.minute ?? 0)
@@ -111,21 +121,23 @@ struct SupplementTimingSection: View {
             }
 
             Toggle("Remind me", isOn: remindersEnabled)
+                .listRowBackground(Tide.fill)
         } header: {
-            Text("Timing")
+            Text("Timing").tideLabel()
         } footer: {
-            Text(footerText)
+            Text(footerText).font(Tide.caption).foregroundStyle(Tide.text3)
+                .animation(Tide.snap, value: mode)
         }
     }
 
     private var footerText: String {
         switch mode {
         case .auto:
-            "The app decides — from your plan's timing, or a sensible default for this kind of supplement."
+            String(localized: "The app decides — from your plan's timing, or a sensible default for this kind of supplement.")
         case .anchor:
-            "Anchored to your real day — the app resolves it to a clock time from your meals, training, and sleep."
+            String(localized: "Anchored to your real day — the app resolves it to a clock time from your meals, training, and sleep.")
         case .fixed:
-            "Always at this exact time, every day."
+            String(localized: "Always at this exact time, every day.")
         }
     }
 

@@ -41,6 +41,8 @@ struct WeekPlanView: View {
     private var pulseIndex: Int?
     @State
     private var pulseGestureStart: Int?
+    @Environment(\.dynamicTypeSize)
+    private var typeSize
     @Query
     private var userSettings: [UserSettings]
     @Query
@@ -54,57 +56,54 @@ struct WeekPlanView: View {
 
     private static let historyWeeksBack = 8
 
-    private let dayAbbreviations = ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"]
+    private let dayAbbreviations: [String] = {
+        // Monday first; Calendar's symbols start on Sunday. "MON" … "SUN" in English.
+        let symbols = Calendar.current.shortWeekdaySymbols
+        return (1 ... 7).map { symbols[$0 % 7].uppercased() }
+    }()
     private let calendar = Calendar.current
 
     var body: some View {
-        ScrollView(.vertical, showsIndicators: false) {
-            VStack(spacing: TempoSpacing.xl) {
-                // Week header
-                weekHeader
+        TrainPlanPage {
+            // Week header: the range and the previous/next buttons.
+            weekHeader
 
-                // §11.6 — scrubbable volume-pulse strip: drag across the week
-                // to inspect any day; the day's card expands in sync.
-                weekPulse
+            // §11.6 — the week strip. Drag across it to inspect any day; that
+            // day's card expands in sync below.
+            weekPulse
 
-                // Live-week-only context cards — a history/preview week must
-                // not wear this week's deload banner or coach review.
-                if weekOffset == 0 {
-                    // Deload week indicator
-                    if viewModel.isDeloadWeek {
-                        deloadBanner
-                    }
-
-                    // One weekly coach card: last week's graded outcome (Phase 4)
-                    // with this week's AI plan rationale (Phase 2) folded in.
-                    if let outcome = viewModel.lastWeekOutcome {
-                        coachReviewCard(outcome, rationale: viewModel.aiWeekRationale)
-                    } else if let rationale = viewModel.aiWeekRationale {
-                        aiRationaleCard(rationale)
-                    }
-
-                    if viewModel.aiWeekUnavailable, viewModel.aiWeekRationale == nil {
-                        Label(
-                            "Couldn't reach the AI coach — this is your standard plan. It'll retry shortly.",
-                            systemImage: "wifi.exclamationmark"
-                        )
-                        .font(.tempoCaption1)
-                        .foregroundStyle(Color.tempoTextTertiary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    }
+            // Live-week-only context cards — a history/preview week must
+            // not wear this week's deload banner or coach review.
+            if weekOffset == 0 {
+                if viewModel.isDeloadWeek {
+                    deloadBanner
                 }
 
-                // 7-day grid
-                // Per MODULE_TRAINING.md Section 9.2
-                dayGrid
+                // One weekly coach card: last week's graded outcome (Phase 4)
+                // with this week's AI plan rationale (Phase 2) folded in.
+                if let outcome = viewModel.lastWeekOutcome {
+                    coachReviewCard(outcome, rationale: viewModel.aiWeekRationale)
+                } else if let rationale = viewModel.aiWeekRationale {
+                    aiRationaleCard(rationale)
+                }
 
-                // Daily detail cards
-                dailyCards
+                if viewModel.aiWeekUnavailable, viewModel.aiWeekRationale == nil {
+                    Label(
+                        "Couldn't reach the AI coach — this is your standard plan. It'll retry shortly.",
+                        systemImage: "wifi.exclamationmark"
+                    )
+                    .font(Tide.caption)
+                    .foregroundStyle(Tide.text2)
+                    .padding(Tide.s3)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Tide.fill, in: .rect(cornerRadius: Tide.controlRadius))
+                }
             }
-            .padding(.horizontal, TempoSpacing.screenEdge)
-            .padding(.bottom, TempoSpacing.bottomSafe + TempoSpacing.xxxxxl)
+
+            // Daily detail cards (per MODULE_TRAINING.md Section 9.3)
+            dailyCards
         }
-        .background(Color.tempoBgPrimary)
+        .tidePage()
         .navigationTitle(navTitle)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -116,8 +115,8 @@ struct WeekPlanView: View {
                     HapticManager.selection()
                 } label: {
                     Label("Regenerate", systemImage: "arrow.clockwise")
-                        .font(.tempoBody)
-                        .foregroundStyle(Color.tempoSignal)
+                        .font(Tide.body)
+                        .foregroundStyle(Color.accentColor)
                 }
             }
             if playsFootball {
@@ -126,8 +125,8 @@ struct WeekPlanView: View {
                         showMatchSchedule = true
                     } label: {
                         Label("Matches", systemImage: "calendar")
-                            .font(.tempoBody)
-                            .foregroundStyle(Color.tempoSignal)
+                            .font(Tide.body)
+                            .foregroundStyle(Color.accentColor)
                     }
                 }
             }
@@ -136,8 +135,8 @@ struct WeekPlanView: View {
                     showScheduleEditor = true
                 } label: {
                     Label("Edit", systemImage: "slider.horizontal.3")
-                        .font(.tempoBody)
-                        .foregroundStyle(Color.tempoSignal)
+                        .font(Tide.body)
+                        .foregroundStyle(Color.accentColor)
                 }
             }
         }
@@ -149,8 +148,8 @@ struct WeekPlanView: View {
                     .toolbar {
                         ToolbarItem(placement: .confirmationAction) {
                             Button("Done") { showScheduleEditor = false }
-                                .font(.tempoHeadline)
-                                .foregroundStyle(Color.tempoSignal)
+                                .font(Tide.headline)
+                                .foregroundStyle(Color.accentColor)
                         }
                     }
             }
@@ -173,9 +172,9 @@ struct WeekPlanView: View {
 
     private var navTitle: String {
         switch weekOffset {
-        case 0: "This Week"
-        case 1: "Next Week"
-        default: "History"
+        case 0: String(localized: "This Week")
+        case 1: String(localized: "Next Week")
+        default: String(localized: "History")
         }
     }
 
@@ -238,29 +237,31 @@ struct WeekPlanView: View {
                 return ""
             }
             let formatter = DateFormatter()
-            formatter.dateFormat = "MMM d"
+            formatter.dateFormat = String(localized: "MMM d", comment: "DATE_FORMAT")
             return "\(formatter.string(from: displayedMonday)) – \(formatter.string(from: last)), \(calendar.component(.year, from: displayedMonday))"
         }()
+        let canGoBack = weekOffset > -Self.historyWeeksBack
+        let canGoForward = weekOffset < 1
 
-        return HStack(spacing: TempoSpacing.md) {
-            Button {
+        return HStack(spacing: Tide.s2) {
+            TrainIconButton(
+                systemImage: "chevron.left",
+                label: String(localized: "Previous week"),
+                tint: canGoBack ? Tide.text : Tide.text3
+            ) {
                 weekOffset -= 1
                 loadOffsetWeek()
                 HapticManager.selection()
-            } label: {
-                Image(systemName: "chevron.left")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(weekOffset > -Self.historyWeeksBack ? Color.tempoSignal : Color.tempoTextTertiary)
-                    .frame(width: 32, height: 32)
             }
-            .disabled(weekOffset <= -Self.historyWeeksBack)
+            .disabled(!canGoBack)
 
-            Spacer()
-
-            VStack(spacing: 2) {
+            VStack(spacing: Tide.s1) {
                 Text(dateText)
-                    .font(.tempoCaption1)
-                    .foregroundStyle(Color.tempoTextSecondary)
+                    .font(Tide.headline)
+                    .foregroundStyle(Tide.text)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .minimumScaleFactor(Tide.labelShrink)
                 if weekOffset != 0 {
                     // Tap the label to jump back to the live week.
                     Button {
@@ -268,29 +269,29 @@ struct WeekPlanView: View {
                         loadOffsetWeek()
                         HapticManager.selection()
                     } label: {
-                        Text(weekOffset > 0 ? "PREVIEW — tap for this week" : "HISTORY — tap for this week")
-                            .font(.tempoCaption2)
-                            .fontWeight(.bold)
-                            .foregroundStyle(Color.tempoAmber)
+                        TrainTag(
+                            text: weekOffset > 0 ? String(localized: "PREVIEW — tap for this week") : String(localized: "HISTORY — tap for this week"),
+                            color: TideTrain.caution
+                        )
+                        .frame(minHeight: Tide.hit)
+                        .contentShape(.rect)
                     }
+                    .buttonStyle(.plain)
                 }
             }
+            .frame(maxWidth: .infinity)
 
-            Spacer()
-
-            Button {
+            TrainIconButton(
+                systemImage: "chevron.right",
+                label: String(localized: "Next week"),
+                tint: canGoForward ? Tide.text : Tide.text3
+            ) {
                 weekOffset += 1
                 loadOffsetWeek()
                 HapticManager.selection()
-            } label: {
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(weekOffset < 1 ? Color.tempoSignal : Color.tempoTextTertiary)
-                    .frame(width: 32, height: 32)
             }
-            .disabled(weekOffset >= 1)
+            .disabled(!canGoForward)
         }
-        .padding(.top, TempoSpacing.md)
     }
 
     // MARK: - Week Pulse (§11.6)
@@ -330,155 +331,142 @@ struct WeekPlanView: View {
     }
 
     private var weekPulse: some View {
-        let volumes = displayedSlots.map { $0.map(dayVolume) ?? 0 }
+        let slots = displayedSlots
+        let volumes = slots.map { $0.map(dayVolume) ?? 0 }
         let peak = max(volumes.max() ?? 0, 1)
-
-        return VStack(spacing: TempoSpacing.sm) {
-            if let idx = pulseIndex {
-                pulseCallout(index: idx)
-            }
-
-            GeometryReader { geo in
-                let slotWidth = geo.size.width / 7
-                HStack(alignment: .bottom, spacing: TempoSpacing.xs) {
-                    ForEach(0 ..< 7, id: \.self) { idx in
-                        pulseBar(
-                            plan: displayedSlots[safe: idx].flatMap(\.self),
-                            volume: volumes[safe: idx] ?? 0,
-                            peak: peak,
-                            isSelected: pulseIndex == idx
-                        )
-                    }
-                }
-                .frame(maxHeight: .infinity, alignment: .bottom)
-                .contentShape(Rectangle())
-                .gesture(
-                    DragGesture(minimumDistance: 0)
-                        .onChanged { value in
-                            if pulseGestureStart == nil {
-                                pulseGestureStart = pulseIndex
-                            }
-                            let idx = min(6, max(0, Int(value.location.x / slotWidth)))
-                            if pulseIndex != idx {
-                                pulseIndex = idx
-                                HapticManager.selection()
-                                if let slot = displayedSlots[safe: idx], let plan = slot {
-                                    expandedPlanID = plan.id
-                                }
-                            }
-                        }
-                        .onEnded { value in
-                            // A stationary tap on the already-selected day
-                            // collapses the scrub.
-                            let idx = min(6, max(0, Int(value.location.x / slotWidth)))
-                            if abs(value.translation.width) < 4, pulseGestureStart == idx {
-                                pulseIndex = nil
-                                expandedPlanID = nil
-                            }
-                            pulseGestureStart = nil
-                        }
-                )
-            }
-            .frame(height: 72)
+        let days: [TrainPlanWeekStrip.Day] = (0 ..< 7).map { idx in
+            let plan = slots[safe: idx].flatMap(\.self)
+            let volume = volumes[safe: idx] ?? 0
+            let date = calendar.date(byAdding: .day, value: idx, to: displayedMonday) ?? displayedMonday
+            return TrainPlanWeekStrip.Day(
+                id: idx,
+                weekday: dayAbbreviations[safe: idx] ?? "",
+                code: plan.map { workoutAbbreviation($0.type) },
+                // §21 (b) two-a-day — the "+SWM"/"+RUN" tag keeps the variety
+                // visible in the week scan.
+                extra: plan.flatMap { $0.isTwoADay ? $0.secondarySessionType : nil }.map { "+\(workoutAbbreviation($0))" },
+                load: volume > 0 ? volume / peak : 0,
+                barColor: pulseColor(plan: plan, hasLoad: volume > 0),
+                isToday: calendar.isDateInToday(date),
+                isDone: plan?.status == .completed,
+                isMatch: plan?.type == .football && plan?.status != .completed
+            )
         }
-        .animation(.spring(duration: 0.3), value: pulseIndex)
+
+        return VStack(spacing: Tide.s2) {
+            Group {
+                if let idx = pulseIndex {
+                    pulseCallout(index: idx)
+                } else {
+                    Text("Drag across the week to read any day.")
+                        .font(Tide.caption)
+                        .foregroundStyle(Tide.text3)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, Tide.s1)
+                }
+            }
+            .frame(minHeight: Tide.hit)
+
+            TrainPlanWeekStrip(
+                days: days,
+                selected: pulseIndex,
+                onScrub: { idx in
+                    if pulseGestureStart == nil {
+                        pulseGestureStart = pulseIndex
+                    }
+                    if pulseIndex != idx {
+                        pulseIndex = idx
+                        HapticManager.selection()
+                        if let slot = displayedSlots[safe: idx], let plan = slot {
+                            expandedPlanID = plan.id
+                        }
+                    }
+                },
+                onRelease: { idx, travel in
+                    // A stationary tap on the already-selected day
+                    // collapses the scrub.
+                    if travel < 4, pulseGestureStart == idx {
+                        pulseIndex = nil
+                        expandedPlanID = nil
+                    }
+                    pulseGestureStart = nil
+                }
+            )
+        }
+        .animation(Tide.lively, value: pulseIndex)
     }
 
-    private func pulseBar(plan: WorkoutPlan?, volume: Double, peak: Double, isSelected: Bool) -> some View {
-        let hasLoad = volume > 0
-        let height = hasLoad ? 12 + 56 * (volume / peak) : 8
-        let color: Color = {
-            guard let plan else {
-                return Color.tempoTextTertiary.opacity(0.25)
-            }
-            if !hasLoad {
-                // Non-lifting days (football, run, rest) — a neutral stub.
-                return Color.tempoTextTertiary.opacity(0.4)
-            }
-            let base = recoveryDotColor(plan: plan)
-            return plan.status == .completed ? base : base.opacity(0.45)
-        }()
-
-        return VStack(spacing: 0) {
-            Capsule()
-                .fill(color)
-                .frame(height: height)
-                .overlay(
-                    Capsule().stroke(
-                        isSelected ? Color.tempoTextPrimary : Color.clear,
-                        lineWidth: 1.5
-                    )
-                )
+    private func pulseColor(plan: WorkoutPlan?, hasLoad: Bool) -> Color {
+        guard let plan else {
+            return Tide.text3.opacity(0.25)
         }
-        .frame(maxWidth: .infinity)
-        .scaleEffect(isSelected ? 1.08 : 1.0, anchor: .bottom)
+        if !hasLoad {
+            // Non-lifting days (football, run, rest) — a neutral stub.
+            return Tide.text3.opacity(0.4)
+        }
+        let base = recoveryDotColor(plan: plan)
+        return plan.status == .completed ? base : base.opacity(0.45)
     }
 
     private func pulseCallout(index: Int) -> some View {
-        HStack(spacing: TempoSpacing.sm) {
+        let stacked = typeSize.isAccessibilitySize
+        let layout = stacked
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: Tide.s1))
+            : AnyLayout(HStackLayout(spacing: Tide.s2))
+        return layout {
             if let slot = displayedSlots[safe: index], let plan = slot {
-                Circle()
-                    .fill(recoveryDotColor(plan: plan))
-                    .frame(width: 8, height: 8)
-                Text(dayName(for: plan.date))
-                    .font(.tempoHeadline)
-                    .foregroundStyle(Color.tempoTextPrimary)
-                Text(workoutAbbreviation(plan.type))
-                    .font(.tempoCaption1)
-                    .foregroundStyle(Color.tempoTextSecondary)
-                Spacer()
-                if dayVolume(plan) > 0 {
-                    Text(volumeLabel(dayVolume(plan)))
-                        .font(.tempoHeadline)
-                        .foregroundStyle(Color.tempoAccent)
-                        .monospacedDigit()
+                HStack(spacing: Tide.s2) {
+                    Circle()
+                        .fill(recoveryDotColor(plan: plan))
+                        .frame(width: TideTrain.dot, height: TideTrain.dot)
+                        .accessibilityHidden(true)
+                    Text(dayName(for: plan.date))
+                        .font(Tide.headline)
+                        .foregroundStyle(Tide.text)
+                    Text(workoutAbbreviation(plan.type))
+                        .font(Tide.caption)
+                        .foregroundStyle(Tide.text2)
                 }
-                if plan.totalSets > 0 {
-                    Text("\(plan.completedSets)/\(plan.totalSets) sets")
-                        .font(.tempoCaption1)
-                        .foregroundStyle(Color.tempoTextTertiary)
+                if !stacked {
+                    Spacer(minLength: Tide.s2)
+                }
+                HStack(spacing: Tide.s2) {
+                    if dayVolume(plan) > 0 {
+                        Text(volumeLabel(dayVolume(plan)))
+                            .font(TideTrain.figure(.headline))
+                            .foregroundStyle(Color.accentColor)
+                    }
+                    if plan.totalSets > 0 {
+                        Text("\(plan.completedSets)/\(plan.totalSets) sets")
+                            .font(Tide.caption)
+                            .foregroundStyle(Tide.text3)
+                    }
                 }
             } else {
                 Text("\(dayAbbreviations[safe: index] ?? "") — no data")
-                    .font(.tempoCaption1)
-                    .foregroundStyle(Color.tempoTextTertiary)
-                Spacer()
+                    .font(Tide.caption)
+                    .foregroundStyle(Tide.text3)
             }
         }
-        .padding(.horizontal, TempoSpacing.md)
-        .padding(.vertical, TempoSpacing.sm)
-        .background(Color.tempoSurfaceCard)
-        .clipShape(RoundedRectangle(cornerRadius: TempoRadius.lg, style: .continuous))
+        .padding(.horizontal, Tide.s3)
+        .padding(.vertical, stacked ? Tide.s2 : 0)
+        .frame(maxWidth: .infinity, minHeight: Tide.hit, alignment: .leading)
+        .tideCard(padding: 0, radius: Tide.tileRadius)
         .transition(.opacity.combined(with: .move(edge: .bottom)))
     }
 
     // MARK: - Deload Banner
 
     private var deloadBanner: some View {
-        HStack(spacing: TempoSpacing.sm) {
-            Image(systemName: "arrow.down.circle.fill")
-                .font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(Color.tempoRecoveryYellow)
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text("DELOAD WEEK")
-                    .font(.tempoHeadline)
-                    .foregroundStyle(Color.tempoRecoveryYellow)
-
-                Text("\(viewModel.deloadStyle.blurb) Your body rebuilds stronger.")
-                    .font(.tempoCaption1)
-                    .foregroundStyle(Color.tempoTextSecondary)
-            }
-
-            Spacer()
+        TrainBanner(
+            systemImage: "arrow.down.circle.fill",
+            label: String(localized: "Deload week"),
+            tint: TideTrain.caution,
+            message: String(localized: "\(viewModel.deloadStyle.blurb) Your body rebuilds stronger.")
+        ) {
+            EmptyView()
         }
-        .padding(TempoSpacing.cardPadding)
-        .background(Color.tempoRecoveryYellow.opacity(0.1))
-        .clipShape(RoundedRectangle(cornerRadius: TempoRadius.xl, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: TempoRadius.xl, style: .continuous)
-                .stroke(Color.tempoRecoveryYellow.opacity(0.3), lineWidth: 1)
-        )
+        .explains(TrainExplainers.deload)
     }
 
     // MARK: - Coach Review (Phase 4)
@@ -487,54 +475,55 @@ struct WeekPlanView: View {
         // Green when the week was productive without overreach; yellow when it
         // overreached or quality dipped. Every number below is real.
         let good = outcome.qualityScore >= 0.6 && outcome.overreachEvents == 0
-        let accent = good ? Color.tempoRecoveryGreen : Color.tempoRecoveryYellow
+        let accent = good ? TideTrain.positive : TideTrain.caution
 
-        return VStack(alignment: .leading, spacing: TempoSpacing.sm) {
-            HStack(spacing: TempoSpacing.sm) {
+        return VStack(alignment: .leading, spacing: Tide.s3) {
+            HStack(alignment: .firstTextBaseline, spacing: Tide.s2) {
                 Image(systemName: good ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
-                    .font(.system(size: 18, weight: .semibold))
+                    .font(Tide.caption)
                     .foregroundStyle(accent)
-                Text("LAST WEEK")
-                    .font(.tempoHeadline)
-                    .foregroundStyle(accent)
-                Spacer()
-                Text("\(Int((outcome.qualityScore * 100).rounded()))%")
-                    .font(.tempoHeadline)
-                    .foregroundStyle(accent)
+                    .accessibilityHidden(true)
+                Text("Last week").tideLabel(accent)
+                Spacer(minLength: Tide.s2)
+                TideNumber(
+                    "\(Int((outcome.qualityScore * 100).rounded()))",
+                    unit: "%",
+                    size: Tide.numeralS,
+                    relativeTo: .title2,
+                    color: accent
+                )
             }
+            .explains(TrainExplainers.weekScore.showing(String(localized: "\(Int((outcome.qualityScore * 100).rounded())) percent")))
 
             Text(coachReviewSummary(outcome))
-                .font(.tempoBody)
-                .foregroundStyle(Color.tempoTextSecondary)
+                .font(Tide.bodyStrong)
+                .foregroundStyle(Tide.text)
                 .fixedSize(horizontal: false, vertical: true)
 
             if let rationale {
-                Divider().overlay(accent.opacity(0.3))
+                Divider().overlay(Tide.hairline)
                 rationaleRow(rationale)
             }
         }
-        .padding(TempoSpacing.cardPadding)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(accent.opacity(0.1))
-        .clipShape(RoundedRectangle(cornerRadius: TempoRadius.xl, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: TempoRadius.xl, style: .continuous)
-                .stroke(accent.opacity(0.3), lineWidth: 1)
-        )
+        .tideCard(padding: Tide.s4, radius: Tide.tileRadius)
+        .overlay {
+            RoundedRectangle(cornerRadius: Tide.tileRadius, style: .continuous)
+                .strokeBorder(accent.opacity(0.35), lineWidth: 1)
+        }
     }
 
     private func coachReviewSummary(_ outcome: WeekOutcome) -> String {
         var parts: [String] = []
-        parts.append("\(outcome.progressionHits) \(outcome.progressionHits == 1 ? "lift" : "lifts") up")
+        parts.append(String(localized: "\(outcome.progressionHits) lifts up"))
         if outcome.overreachEvents > 0 {
-            parts.append("\(outcome.overreachEvents) overreach")
+            parts.append(String(localized: "\(outcome.overreachEvents) overreach"))
         } else {
-            parts.append("0 overreach")
+            parts.append(String(localized: "0 overreach"))
         }
         if outcome.missedSessions > 0 {
-            parts.append("\(outcome.missedSessions) missed")
+            parts.append(String(localized: "\(outcome.missedSessions) missed"))
         }
-        let trend = outcome.netVolumeChange >= 0 ? "volume up" : "volume down"
+        let trend = outcome.netVolumeChange >= 0 ? String(localized: "volume up") : String(localized: "volume down")
         parts.append(trend)
         return parts.joined(separator: " · ")
     }
@@ -544,114 +533,20 @@ struct WeekPlanView: View {
     /// Rationale on its own — only when there's no graded last week yet.
     private func aiRationaleCard(_ rationale: String) -> some View {
         rationaleRow(rationale)
-            .padding(TempoSpacing.cardPadding)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.tempoBgSecondary)
-            .clipShape(RoundedRectangle(cornerRadius: TempoRadius.xl, style: .continuous))
+            .tideCard(padding: Tide.s4, radius: Tide.tileRadius)
     }
 
     private func rationaleRow(_ rationale: String) -> some View {
-        HStack(alignment: .top, spacing: TempoSpacing.sm) {
+        HStack(alignment: .top, spacing: Tide.s2) {
             Image(systemName: "sparkles")
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(Color.tempoAccent)
+                .font(Tide.bodyStrong)
+                .foregroundStyle(Color.accentColor)
             Text(rationale)
-                .font(.tempoCaption1)
-                .foregroundStyle(Color.tempoTextSecondary)
+                .font(Tide.caption)
+                .foregroundStyle(Tide.text2)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
-    }
-
-    // MARK: - 7-Day Grid
-
-    // Per MODULE_TRAINING.md Section 9.2
-
-    private var dayGrid: some View {
-        HStack(spacing: TempoSpacing.xxs) {
-            ForEach(Array(displayedSlots.enumerated()), id: \.offset) { index, slot in
-                if let plan = slot {
-                    dayCell(plan: plan, dayLabel: dayAbbreviations[safe: index] ?? "")
-                } else {
-                    emptyDayCell(dayLabel: dayAbbreviations[safe: index] ?? "")
-                }
-            }
-        }
-    }
-
-    /// A day with no data (history week before the app existed, or a gap).
-    private func emptyDayCell(dayLabel: String) -> some View {
-        VStack(spacing: TempoSpacing.xxs) {
-            Text(dayLabel)
-                .font(.tempoCaption2)
-                .foregroundStyle(Color.tempoTextTertiary)
-            Circle()
-                .fill(Color.tempoTextTertiary.opacity(0.25))
-                .frame(width: 8, height: 8)
-            Text("—")
-                .font(.tempoCaption2)
-                .foregroundStyle(Color.tempoTextTertiary)
-            Color.clear.frame(width: 10, height: 10)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, TempoSpacing.sm)
-    }
-
-    private func dayCell(plan: WorkoutPlan, dayLabel: String) -> some View {
-        let isToday = calendar.isDateInToday(plan.date)
-        let isCompleted = plan.status == .completed
-
-        return VStack(spacing: TempoSpacing.xxs) {
-            // Day label
-            Text(dayLabel)
-                .font(.tempoCaption2)
-                .foregroundStyle(Color.tempoTextTertiary)
-
-            // Recovery dot
-            Circle()
-                .fill(recoveryDotColor(plan: plan))
-                .frame(width: 8, height: 8)
-
-            // Workout type abbreviation
-            Text(workoutAbbreviation(plan.type))
-                .font(.tempoCaption2)
-                .fontWeight(.medium)
-                .foregroundStyle(workoutTypeColor(plan: plan))
-
-            // §21 (b) two-a-day — the day carries a cardio SECOND session; show a
-            // "+SWM"/"+RUN" tag so the variety is visible in the week scan, not
-            // hidden until the Today card opens.
-            if plan.isTwoADay, let second = plan.secondarySessionType {
-                Text("+\(workoutAbbreviation(second))")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(Color.tempoTextTertiary)
-            }
-
-            // Status indicator
-            if isCompleted {
-                Image(systemName: "checkmark")
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(Color.tempoRecoveryGreen)
-            } else if plan.type == .football {
-                Image(systemName: "sportscourt")
-                    .font(.system(size: 10))
-                    .foregroundStyle(Color.tempoTextSecondary)
-            } else {
-                Color.clear.frame(width: 10, height: 10)
-            }
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, TempoSpacing.sm)
-        .background(
-            isToday
-                ? Color.tempoSurfaceCard
-                : Color.clear
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: TempoRadius.lg, style: .continuous)
-                .stroke(isToday ? Color.tempoSignal : Color.clear, lineWidth: 1.5)
-        )
-        .clipShape(RoundedRectangle(cornerRadius: TempoRadius.lg, style: .continuous))
     }
 
     // MARK: - Daily Detail Cards
@@ -659,15 +554,15 @@ struct WeekPlanView: View {
     // Per MODULE_TRAINING.md Section 9.3
 
     private var dailyCards: some View {
-        VStack(spacing: TempoSpacing.sm) {
+        VStack(spacing: Tide.s2) {
             ForEach(displayedSlots.compactMap(\.self), id: \.id) { plan in
                 dailyCard(plan: plan)
             }
             if weekOffset < 0, displayedSlots.allSatisfy({ $0 == nil }) {
-                Text("No training recorded this week.")
-                    .font(.tempoCaption1)
-                    .foregroundStyle(Color.tempoTextSecondary)
-                    .padding(.top, TempoSpacing.md)
+                TrainEmptyCard(
+                    systemImage: "calendar.badge.clock",
+                    title: String(localized: "No training recorded this week.")
+                )
             }
         }
     }
@@ -680,111 +575,108 @@ struct WeekPlanView: View {
 
         return VStack(alignment: .leading, spacing: 0) {
             Button {
-                withAnimation(.easeInOut(duration: 0.25)) {
+                withAnimation(Tide.snap) {
                     expandedPlanID = isExpanded ? nil : plan.id
                 }
             } label: {
-                VStack(alignment: .leading, spacing: TempoSpacing.xs) {
-                    // Day label
-                    HStack(spacing: TempoSpacing.sm) {
+                HStack(alignment: .top, spacing: Tide.s3) {
+                    TideIconTile(systemName: workoutIcon(plan.type), tint: workoutTypeColor(plan: plan))
+
+                    VStack(alignment: .leading, spacing: Tide.s1) {
+                        // Day label
                         if isToday {
-                            Text("TODAY")
-                                .font(.tempoCaption2)
-                                .foregroundStyle(Color.tempoSignal)
+                            Text("Today").tideLabel(Color.accentColor)
                         } else {
-                            Text(dayName)
-                                .font(.tempoCaption2)
-                                .foregroundStyle(Color.tempoTextTertiary)
+                            Text(dayName).tideLabel(Tide.text3)
+                        }
+
+                        Text(plan.type.displayName)
+                            .font(Tide.headline)
+                            .foregroundStyle(Tide.text)
+                            .fixedSize(horizontal: false, vertical: true)
+
+                        // Meta line
+                        if plan.type.isGymWorkout {
+                            Text(
+                                "~\(plan.durationMinutes ?? estimatedDuration(plan: plan)) min · \(TrainCount.text(plan.orderedExercises.count, "exercise"))"
+                            )
+                            .font(Tide.caption)
+                            .foregroundStyle(Tide.text2)
+                        } else if plan.type == .football {
+                            // Engine note distinguishes a dated fixture
+                            // ("Match day") from a recurring football
+                            // weekday ("Football day") — §14.
+                            Text(plan.notes ?? String(localized: "Football day"))
+                                .font(Tide.caption)
+                                .foregroundStyle(Tide.text2)
+                        } else if plan.type == .rest {
+                            Text("Recovery day")
+                                .font(Tide.caption)
+                                .foregroundStyle(Tide.text2)
+                        } else if plan.type == .mobility {
+                            Text("~25 min · Active recovery")
+                                .font(Tide.caption)
+                                .foregroundStyle(Tide.text2)
+                        }
+
+                        // §21 (b) two-a-day — name the cardio second session
+                        // in the detail card so the plan reads honestly.
+                        if plan.isTwoADay, let second = plan.secondarySessionType {
+                            Text("+ easy \(second.displayName.lowercased()) · second session")
+                                .font(Tide.caption)
+                                .foregroundStyle(Color.accentColor)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+
+                        if isCompleted {
+                            // A session saved early reads as partial, not "Completed".
+                            TrainTag(
+                                text: plan.completedSets < plan.totalSets && plan.totalSets > 0
+                                    ? String(localized: "Done \(plan.completedSets)/\(plan.totalSets) sets")
+                                    : String(localized: "Completed"),
+                                systemImage: "checkmark",
+                                color: TideTrain.positive
+                            )
                         }
                     }
 
-                    // Workout info
-                    HStack {
-                        // Icon
-                        Image(systemName: workoutIcon(plan.type))
-                            .font(.tempoBody)
-                            .foregroundStyle(workoutTypeColor(plan: plan))
+                    Spacer(minLength: Tide.s2)
 
-                        VStack(alignment: .leading, spacing: 2) {
-                            HStack(spacing: TempoSpacing.xs) {
-                                Text(plan.type.displayName.uppercased())
-                                    .font(.tempoHeadline)
-                                    .foregroundStyle(Color.tempoTextPrimary)
-
-                                if isCompleted {
-                                    // A session saved early reads as partial, not "Completed".
-                                    Text(plan.completedSets < plan.totalSets && plan.totalSets > 0
-                                        ? "— Done \(plan.completedSets)/\(plan.totalSets) sets"
-                                        : "— Completed")
-                                        .font(.tempoCaption1)
-                                        .foregroundStyle(Color.tempoRecoveryGreen)
-                                }
-                            }
-
-                            // Meta line
-                            if plan.type.isGymWorkout {
-                                Text(
-                                    "~\(plan.durationMinutes ?? estimatedDuration(plan: plan)) min · \(plan.orderedExercises.count) exercises"
-                                )
-                                .font(.tempoCaption1)
-                                .foregroundStyle(Color.tempoTextSecondary)
-                            } else if plan.type == .football {
-                                // Engine note distinguishes a dated fixture
-                                // ("Match day") from a recurring football
-                                // weekday ("Football day") — §14.
-                                Text(plan.notes ?? "Football day")
-                                    .font(.tempoCaption1)
-                                    .foregroundStyle(Color.tempoTextSecondary)
-                            } else if plan.type == .rest {
-                                Text("Recovery day")
-                                    .font(.tempoCaption1)
-                                    .foregroundStyle(Color.tempoTextSecondary)
-                            } else if plan.type == .mobility {
-                                Text("~25 min · Active recovery")
-                                    .font(.tempoCaption1)
-                                    .foregroundStyle(Color.tempoTextSecondary)
-                            }
-
-                            // §21 (b) two-a-day — name the cardio second session
-                            // in the detail card so the plan reads honestly.
-                            if plan.isTwoADay, let second = plan.secondarySessionType {
-                                Text("+ easy \(second.displayName.lowercased()) · second session")
-                                    .font(.tempoCaption1)
-                                    .foregroundStyle(Color.tempoSignal)
-                            }
-                        }
-
-                        Spacer()
-
+                    VStack(alignment: .trailing, spacing: Tide.s2) {
+                        Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
+                            .font(Tide.label)
+                            .foregroundStyle(Tide.text3)
+                            .accessibilityHidden(true)
                         if isCompleted, let seconds = plan.actualDurationSeconds {
                             Text(WorkoutPlan.durationLabel(seconds: seconds))
-                                .font(.tempoCaption1)
-                                .foregroundStyle(Color.tempoTextTertiary)
+                                .font(TideTrain.figure(.footnote, weight: .medium))
+                                .foregroundStyle(Tide.text3)
+                                .lineLimit(1)
                         }
-
-                        Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(Color.tempoTextTertiary)
                     }
                 }
-                .padding(TempoSpacing.cardPadding)
+                .padding(Tide.s4)
+                .contentShape(.rect)
             }
             .buttonStyle(.plain)
+            .accessibilityHint(isExpanded ? String(localized: "Hides the details") : String(localized: "Shows the details"))
 
             // Expanded content — every day type renders something useful on tap.
             if isExpanded {
                 Divider()
-                    .padding(.horizontal, TempoSpacing.cardPadding)
+                    .overlay(Tide.hairline)
+                    .padding(.horizontal, Tide.s4)
 
                 expandedContent(for: plan)
-                    .padding(.horizontal, TempoSpacing.cardPadding)
-                    .padding(.vertical, TempoSpacing.sm)
+                    .padding(.horizontal, Tide.s4)
+                    .padding(.vertical, Tide.s3)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.tempoSurfaceCard)
-        .clipShape(RoundedRectangle(cornerRadius: TempoRadius.xxxl, style: .continuous))
-        .tempoShadow(.card)
+        .glassEffect(
+            .regular.tint(isToday ? Color.accentColor.opacity(0.14) : Tide.glassCard),
+            in: .rect(cornerRadius: Tide.tileRadius)
+        )
     }
 
     // MARK: - Expanded Content
@@ -817,30 +709,30 @@ struct WeekPlanView: View {
     }
 
     private func gymExerciseList(plan: WorkoutPlan) -> some View {
-        VStack(alignment: .leading, spacing: TempoSpacing.xs) {
+        VStack(alignment: .leading, spacing: Tide.s1) {
             if plan.orderedExercises.isEmpty {
                 Text("No exercises planned yet.")
-                    .font(.tempoCaption1)
-                    .foregroundStyle(Color.tempoTextSecondary)
+                    .font(Tide.caption)
+                    .foregroundStyle(Tide.text2)
             } else {
                 ForEach(Array(plan.orderedExercises.enumerated()), id: \.element.id) { index, plannedEx in
-                    HStack(spacing: TempoSpacing.sm) {
+                    HStack(spacing: Tide.s2) {
                         Text("\(index + 1)")
-                            .font(.tempoCaption2)
-                            .foregroundStyle(Color.tempoTextTertiary)
-                            .frame(width: 16, alignment: .trailing)
+                            .font(Tide.caption)
+                            .foregroundStyle(Tide.text3)
+                            .frame(minWidth: Tide.s4, alignment: .trailing)
 
-                        Text(plannedEx.exercise?.name ?? "Exercise")
-                            .font(.tempoBody)
-                            .foregroundStyle(Color.tempoTextPrimary)
+                        Text(plannedEx.exercise?.name ?? String(localized: "Exercise"))
+                            .font(Tide.body)
+                            .foregroundStyle(Tide.text)
                             .lineLimit(1)
 
                         Spacer()
 
                         if let sets = plannedEx.sets {
-                            Text("\(sets.count) sets")
-                                .font(.tempoCaption2)
-                                .foregroundStyle(Color.tempoTextSecondary)
+                            Text(TrainCount.text(sets.count, "set"))
+                                .font(Tide.caption)
+                                .foregroundStyle(Tide.text2)
                         }
                     }
                 }
@@ -852,24 +744,24 @@ struct WeekPlanView: View {
         // Single source of warm-up/mobility content (shared with the in-session
         // warm-up block). A mobility day uses the full-body routine.
         let moves = WarmupRoutine.routine(for: .fullBody).moves
-        return VStack(alignment: .leading, spacing: TempoSpacing.xs) {
+        return VStack(alignment: .leading, spacing: Tide.s1) {
             ForEach(Array(moves.enumerated()), id: \.element.id) { index, move in
-                HStack(spacing: TempoSpacing.sm) {
+                HStack(spacing: Tide.s2) {
                     Text("\(index + 1)")
-                        .font(.tempoCaption2)
-                        .foregroundStyle(Color.tempoTextTertiary)
-                        .frame(width: 16, alignment: .trailing)
+                        .font(Tide.caption)
+                        .foregroundStyle(Tide.text3)
+                        .frame(minWidth: Tide.s4, alignment: .trailing)
 
                     Text(move.name)
-                        .font(.tempoBody)
-                        .foregroundStyle(Color.tempoTextPrimary)
+                        .font(Tide.body)
+                        .foregroundStyle(Tide.text)
                         .lineLimit(1)
 
                     Spacer()
 
                     Text(move.dose)
-                        .font(.tempoCaption2)
-                        .foregroundStyle(Color.tempoTextSecondary)
+                        .font(Tide.caption)
+                        .foregroundStyle(Tide.text2)
                 }
             }
         }
@@ -877,25 +769,25 @@ struct WeekPlanView: View {
 
     private func footballContext(plan: WorkoutPlan) -> some View {
         let phase = footballPhase(for: plan.date)
-        return VStack(alignment: .leading, spacing: TempoSpacing.sm) {
+        return VStack(alignment: .leading, spacing: Tide.s2) {
             Text(phase.headline)
-                .font(.tempoHeadline)
-                .foregroundStyle(Color.tempoTextPrimary)
+                .font(Tide.headline)
+                .foregroundStyle(Tide.text)
             Text(phase.body)
-                .font(.tempoCaption1)
-                .foregroundStyle(Color.tempoTextSecondary)
+                .font(Tide.caption)
+                .foregroundStyle(Tide.text2)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
 
     private var restGuidance: some View {
-        VStack(alignment: .leading, spacing: TempoSpacing.sm) {
+        VStack(alignment: .leading, spacing: Tide.s2) {
             Text("Full rest")
-                .font(.tempoHeadline)
-                .foregroundStyle(Color.tempoTextPrimary)
+                .font(Tide.headline)
+                .foregroundStyle(Tide.text)
             Text("No lifting today. Light walk and mobility optional. Target 8h sleep — recovery is where adaptation happens.")
-                .font(.tempoCaption1)
-                .foregroundStyle(Color.tempoTextSecondary)
+                .font(Tide.caption)
+                .foregroundStyle(Tide.text2)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -905,26 +797,26 @@ struct WeekPlanView: View {
         let body: String
         switch plan.type {
         case .run:
-            title = "Run"
-            body = "Steady Z2 effort, conversational pace. Aim for ~30–45 min."
+            title = String(localized: "Run")
+            body = String(localized: "Steady Z2 effort, conversational pace. Aim for ~30–45 min.")
         case .sprint:
-            title = "Sprint session"
-            body = "6–8 × 30–60m sprints with full recovery. Warm up thoroughly before max effort."
+            title = String(localized: "Sprint session")
+            body = String(localized: "6–8 × 30–60m sprints with full recovery. Warm up thoroughly before max effort.")
         case .conditioning:
-            title = "Conditioning"
-            body = "Mixed-modal aerobic work — bike intervals, sled pushes, or circuits. 20–30 min."
+            title = String(localized: "Conditioning")
+            body = String(localized: "Mixed-modal aerobic work — bike intervals, sled pushes, or circuits. 20–30 min.")
         default:
             title = plan.type.displayName
             body = ""
         }
-        return VStack(alignment: .leading, spacing: TempoSpacing.sm) {
+        return VStack(alignment: .leading, spacing: Tide.s2) {
             Text(title)
-                .font(.tempoHeadline)
-                .foregroundStyle(Color.tempoTextPrimary)
+                .font(Tide.headline)
+                .foregroundStyle(Tide.text)
             if !body.isEmpty {
                 Text(body)
-                    .font(.tempoCaption1)
-                    .foregroundStyle(Color.tempoTextSecondary)
+                    .font(Tide.caption)
+                    .foregroundStyle(Tide.text2)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -947,37 +839,37 @@ struct WeekPlanView: View {
         let matchYesterday = footballDates.contains(dayBefore)
 
         if isMatchToday, matchYesterday {
-            return ("Back-to-back match", "Second game in 24h. Focus on hydration, mobility between games, and active recovery walks.")
+            return (String(localized: "Back-to-back match"), String(localized: "Second game in 24h. Focus on hydration, mobility between games, and active recovery walks."))
         }
         if isMatchToday {
-            return ("Match day", "Game is the workout. Stick to your pre-match routine: light warm-up, hydrate, fuel ~3h before kick-off.")
+            return (String(localized: "Match day"), String(localized: "Game is the workout. Stick to your pre-match routine: light warm-up, hydrate, fuel ~3h before kick-off."))
         }
         if matchTomorrow {
-            return ("Match tomorrow (T-1)", "Light technical work only. Hydrate, eat clean carbs, sleep 8h. No heavy lifting.")
+            return (String(localized: "Match tomorrow (T-1)"), String(localized: "Light technical work only. Hydrate, eat clean carbs, sleep 8h. No heavy lifting."))
         }
         if matchYesterday {
-            return ("Post-match (T+1)", "Active recovery: 20 min Z2 walk + full mobility flow. No lifting, no sprints.")
+            return (String(localized: "Post-match (T+1)"), String(localized: "Active recovery: 20 min Z2 walk + full mobility flow. No lifting, no sprints."))
         }
-        return ("Football session", "Training session — sprint patterns, ball work, and small-sided games. Treat as a high-intensity day.")
+        return (String(localized: "Football session"), String(localized: "Training session — sprint patterns, ball work, and small-sided games. Treat as a high-intensity day."))
     }
 
     // MARK: - Helpers
 
     private func workoutAbbreviation(_ type: WorkoutType) -> String {
         switch type {
-        case .push: "PSH"
-        case .pull: "PUL"
-        case .legs: "LEG"
-        case .upper: "UPR"
-        case .lower: "LWR"
-        case .fullBody: "FUL"
-        case .football: "FTB"
-        case .run: "RUN"
-        case .mobility: "MOB"
-        case .rest: "RST"
-        case .sprint: "SPR"
-        case .conditioning: "CON"
-        case .pool: "SWM"
+        case .push: String(localized: "PSH", comment: "Three-letter code for a workout type in the week strip")
+        case .pull: String(localized: "PUL", comment: "Three-letter code for a workout type in the week strip")
+        case .legs: String(localized: "LEG", comment: "Three-letter code for a workout type in the week strip")
+        case .upper: String(localized: "UPR", comment: "Three-letter code for a workout type in the week strip")
+        case .lower: String(localized: "LWR", comment: "Three-letter code for a workout type in the week strip")
+        case .fullBody: String(localized: "FUL", comment: "Three-letter code for a workout type in the week strip")
+        case .football: String(localized: "FTB", comment: "Three-letter code for a workout type in the week strip")
+        case .run: String(localized: "RUN", comment: "Three-letter code for a workout type in the week strip")
+        case .mobility: String(localized: "MOB", comment: "Three-letter code for a workout type in the week strip")
+        case .rest: String(localized: "RST", comment: "Three-letter code for a workout type in the week strip")
+        case .sprint: String(localized: "SPR", comment: "Three-letter code for a workout type in the week strip")
+        case .conditioning: String(localized: "CON", comment: "Three-letter code for a workout type in the week strip")
+        case .pool: String(localized: "SWM", comment: "Three-letter code for a workout type in the week strip")
         }
     }
 
@@ -1002,33 +894,33 @@ struct WeekPlanView: View {
 
     private func workoutTypeColor(plan: WorkoutPlan) -> Color {
         if plan.status == .completed {
-            return Color.tempoRecoveryGreen
+            return TideTrain.positive
         }
         switch plan.type {
-        case .football: return Color.tempoRecoveryYellow
-        case .rest: return Color.tempoTextTertiary
-        case .mobility: return Color.tempoTextSecondary
-        default: return Color.tempoTextPrimary
+        case .football: return TideTrain.caution
+        case .rest: return Tide.text3
+        case .mobility: return Tide.text2
+        default: return Tide.text
         }
     }
 
     private func recoveryDotColor(plan: WorkoutPlan) -> Color {
         let adj = plan.recoveryAdjustment
         if adj >= 1.0 {
-            return Color.tempoRecoveryGreen
+            return TideTrain.positive
         }
         if adj >= 0.6 {
-            return Color.tempoRecoveryYellow
+            return TideTrain.caution
         }
-        return Color.tempoRecoveryRed
+        return Tide.danger
     }
 
     private func dayName(for date: Date) -> String {
         if calendar.isDateInToday(date) {
-            return "Today"
+            return String(localized: "Today")
         }
         if calendar.isDateInTomorrow(date) {
-            return "Tomorrow"
+            return String(localized: "Tomorrow")
         }
         let formatter = DateFormatter()
         formatter.dateFormat = "EEEE"

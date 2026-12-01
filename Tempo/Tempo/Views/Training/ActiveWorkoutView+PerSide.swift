@@ -48,33 +48,34 @@ struct PerSideRepsControl: View {
     var splitEnabled: Bool
 
     var body: some View {
-        Button {
-            splitEnabled.toggle()
-            if splitEnabled {
-                right = left
+        VStack(spacing: Tide.s3) {
+            Button {
+                splitEnabled.toggle()
+                if splitEnabled {
+                    right = left
+                }
+                HapticManager.selection()
+            } label: {
+                Label(
+                    splitEnabled ? String(localized: "Same both sides") : String(localized: "Log sides separately"),
+                    systemImage: splitEnabled ? "arrow.triangle.merge" : "arrow.left.arrow.right"
+                )
             }
-            HapticManager.selection()
-        } label: {
-            Label(
-                splitEnabled ? "Same both sides" : "Log sides separately",
-                systemImage: splitEnabled ? "arrow.triangle.merge" : "arrow.left.arrow.right"
-            )
-            .font(.tempoCaption2)
-            .foregroundStyle(Color.tempoTextSecondary)
-        }
-        .buttonStyle(.plain)
+            .buttonStyle(.tideGlass)
 
-        if splitEnabled {
-            Text("REPS — RIGHT")
-                .font(.tempoCaption2)
-                .foregroundStyle(Color.tempoTextTertiary)
-            NumberStepperView(
-                value: $right,
-                range: 1 ... 100,
-                step: 1,
-                format: "%.0f",
-                unit: "reps / side"
-            )
+            if splitEnabled {
+                TrainSessionField(
+                    value: $right,
+                    label: String(localized: "Reps — right"),
+                    range: 1 ... 100,
+                    step: 1,
+                    format: "%.0f",
+                    unit: String(localized: "reps / side")
+                )
+                .tideCard(padding: Tide.s4)
+                .transition(.opacity)
+            }
         }
+        .animation(Tide.snap, value: splitEnabled)
     }
 }

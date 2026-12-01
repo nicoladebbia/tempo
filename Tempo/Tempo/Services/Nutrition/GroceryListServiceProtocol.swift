@@ -47,6 +47,10 @@ protocol GroceryListServiceProtocol: Sendable {
     /// access. Marks the list as exported on success.
     func exportToReminders(_ list: GroceryList) async throws
 
+    /// Puts back the Reminders entry of a row that Undo restored after a delete
+    /// removed it. Does nothing without Reminders access.
+    func restoreReminder(for item: GroceryListItem) async
+
     func delete(_ list: GroceryList) throws
 
     /// "Done shopping" confirmed these items into the pantry (BUILD item 3).
@@ -67,9 +71,9 @@ enum GroceryListServiceError: Error, LocalizedError, Sendable {
 
     var errorDescription: String? {
         switch self {
-        case .noMealsToShop: "No meals found in the active plan."
-        case .remindersAccessDenied: "Tempo can't add items to Reminders without permission. Enable Reminders access in Settings."
-        case let .remindersExportFailed(detail): "Reminders export failed: \(detail)"
+        case .noMealsToShop: String(localized: "No meals found in the active plan.")
+        case .remindersAccessDenied: String(localized: "Tempo can't add items to Reminders without permission. Enable Reminders access in Settings.")
+        case let .remindersExportFailed(detail): String(localized: "Reminders export failed: \(detail)")
         }
     }
 }
