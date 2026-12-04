@@ -12,6 +12,10 @@ What counts as "not used any more":
                    no activity for --idle-hours (default 24). Removing the folder
                    KEEPS its branch, so no commits are lost. The branch itself is
                    deleted only when all its commits are already in origin/main.
+                   With --stale-days N, an agent worktree (agent-*) untouched for
+                   N days no longer stays just because it holds ignored files
+                   (screenshots and the like); uncommitted changes still keep it.
+                   A lock left by an agent process that no longer runs is released.
   Simulator        a shut-down "Tempo · <worktree>" simulator (made by sim.sh) whose
                    worktree is gone. With --legacy-sims, also shut-down simulators
                    with "Tempo" in the name from before sim.sh (Tempo-R1-A, Tempo T2…).
@@ -26,6 +30,7 @@ import argparse
 import json
 import os
 import plistlib
+import re
 import shutil
 import subprocess
 import sys
@@ -126,7 +131,7 @@ def sim_slug(root, main_root):
 DISPOSABLE_IGNORED = ("DerivedData/", ".build/", "build/", "build_sim/", "node_modules/", "xcuserdata/", ".DS_Store", ".serena/", ".ruff_cache/", "__pycache__/")
 
 
-def keep_reason(path, branch, prs, cutoff, idle_hours, main_root):
+def keep_reason(path, branch, prs, cutoff, idle_hours, main_root, stale_cutoff=None):
     """Why this worktree must stay, or None if it is unused. Any failed check = keep."""
     status = git("status", "--porcelain", "--ignored", cwd=path)
     if status is None:
@@ -140,7 +145,12 @@ def keep_reason(path, branch, prs, cutoff, idle_hours, main_root):
             dirty.append(l)
     if dirty:
         return f"{len(dirty)} uncommitted change(s)"
-    if precious:
+    abandoned = (
+        stale_cutoff is not None
+        and path.name.startswith("agent-")
+        and not tree_recent(path, stale_cutoff)
+    )
+    if precious and not abandoned:
         return f"ignored files that would be lost: {', '.join(precious[:3])}"
     if any(c == path or path in c.parents for c in process_cwds()):
         return "a process is running inside it"
@@ -163,6 +173,21 @@ def fully_in_main(branch, main_root):
     cherry = git("cherry", "origin/main", branch, cwd=main_root)
     merges = git("rev-list", "--merges", f"origin/main..{branch}", cwd=main_root)
     return cherry is not None and merges == "" and not any(l.startswith("+") for l in cherry.splitlines())
+
+
+def dead_lock(reason):
+    """True when a worktree lock names the pid of the agent that made it and that
+    process is gone. Any other lock (no pid, pid alive or not ours to ask) stays."""
+    m = re.search(r"\(pid (\d+)\b", reason or "")
+    if not m:
+        return False
+    try:
+        os.kill(int(m.group(1)), 0)
+    except ProcessLookupError:
+        return True
+    except OSError:
+        return False
+    return False
 
 
 def process_cwds():
@@ -188,8 +213,16 @@ def main():
         default=24,
         help="untouched for this long = unused (default 24)",
     )
+    ap.add_argument(
+        "--stale-days",
+        type=float,
+        default=0,
+        help="agent-* worktrees untouched for this many days go even if they hold "
+        "ignored files (default 0 = off)",
+    )
     args = ap.parse_args()
     cutoff = time.time() - args.idle_hours * 3600
+    stale_cutoff = time.time() - args.stale_days * 86400 if args.stale_days > 0 else None
 
     here = run("git", "rev-parse", "--show-toplevel", check=True)
     common = Path(
@@ -234,6 +267,8 @@ def main():
             cur["path"] = Path(line[len("worktree ") :])
         elif line.startswith("branch "):
             cur["branch"] = line[len("branch refs/heads/") :]
+        elif line.startswith("locked"):
+            cur["lock"] = line[len("locked") :].strip()
 
     kept_roots, remove_wt = [main_root, this_root], []
     for wt in worktrees:
@@ -242,13 +277,13 @@ def main():
             continue
         if not path.exists():
             continue  # stale entry; `git worktree prune` handles it
-        reason = keep_reason(path, branch, prs, cutoff, args.idle_hours, main_root)
+        reason = keep_reason(path, branch, prs, cutoff, args.idle_hours, main_root, stale_cutoff)
         if reason:
             kept_roots.append(path)
             print(f"  keep    {path}  ({reason})")
             continue
         merged = bool(branch) and fully_in_main(branch, main_root)
-        remove_wt.append((path, branch, merged))
+        remove_wt.append((path, branch, merged, wt.get("lock")))
 
     # ---- simulators ------------------------------------------------------
     kept_sims = {f"Tempo · {sim_slug(r, main_root)}" for r in kept_roots}
@@ -321,7 +356,7 @@ def main():
     # ---- report ----------------------------------------------------------
     total = 0
     print("\nWorktree folders to remove (branches are kept unless already in main):")
-    for path, branch, merged in remove_wt:
+    for path, branch, merged, _lock in remove_wt:
         kb = size_kb(path)
         total += kb
         print(
@@ -346,12 +381,14 @@ def main():
     sims_by_name = {
         d["name"]: d for runtime_devs in devs.values() for d in runtime_devs
     }
-    for path, branch, merged in remove_wt:
+    for path, branch, merged, lock in remove_wt:
         # Minutes may have passed since planning (du); check again right before.
-        reason = keep_reason(path, branch, prs, cutoff, args.idle_hours, main_root)
+        reason = keep_reason(path, branch, prs, cutoff, args.idle_hours, main_root, stale_cutoff)
         if reason:
             print(f"  [SKIP] {path}: {reason}")
             continue
+        if lock is not None and dead_lock(lock):
+            git("worktree", "unlock", str(path), cwd=main_root)
         if git("worktree", "remove", "--force", str(path), cwd=main_root) is None:
             print(f"  [WARN] could not remove {path}")
             continue

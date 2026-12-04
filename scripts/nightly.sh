@@ -34,7 +34,7 @@ case "${1:-}" in
         mkdir -p "$HOME_DIR/bin" "$(dirname "$PLIST")"
         # The tools travel with it: they're the fallback for branches (and a
         # main) that predate them.
-        for f in nightly.sh sim.sh testenv.sh; do
+        for f in nightly.sh sim.sh testenv.sh cleanup.py; do
             cp "$(dirname "$0")/$f" "$HOME_DIR/bin/$f"
         done
         chmod +x "$HOME_DIR/bin/"*.sh
@@ -355,6 +355,20 @@ VERDICT="$(python3 -c 'import sys; rows=[l.split("\t") for l in open(sys.argv[1]
 # latest.html sits next to runs/ and points into this run's folder.
 sed "s#src=\"\\([^\"]*\\)/scenario-#src=\"runs/$STAMP/\\1/scenario-#g" "$RUN/report.html" >"$HOME_DIR/latest.html"
 find "$HOME_DIR/runs" -mindepth 1 -maxdepth 1 -type d -mtime +14 -exec rm -rf {} + 2>/dev/null
+
+# Leftovers of finished work (agent worktrees, their simulators, old build
+# caches) once filled the disk to the point where other services on this Mac
+# stopped. Remove what cleanup.py calls unused, every night. It keeps anything
+# with uncommitted changes, an open PR, a running process or recent activity.
+# Skipped on a partial run (--only / --skip-*), which is someone at the keyboard.
+CLEANUP="$(dirname "$0")/cleanup.py"
+[ -f "$CLEANUP" ] || CLEANUP="$REPO/scripts/cleanup.py"
+if [ -z "$ONLY" ] && [ "$SKIP_IOS$SKIP_BACKEND$SKIP_SCENARIOS" = 000 ] && [ -f "$CLEANUP" ]; then
+    echo "== cleanup of unused worktrees, simulators and build caches"
+    (cd "$REPO" && python3 "$CLEANUP" --yes --stale-days "${TEMPO_NIGHTLY_STALE_DAYS:-7}") \
+        | grep -v '^  keep ' || echo "cleanup failed (nothing else is affected)"
+    echo "free disk: $(df -h "$HOME" | awk 'NR==2 {print $4}')"
+fi
 
 echo "== $VERDICT — $HOME_DIR/latest.html"
 if [ -x "$NOTIFIER" ]; then
