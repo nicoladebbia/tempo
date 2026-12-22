@@ -1,8 +1,10 @@
 # Tempo
 
-**A daily-readiness training engine spanning a native iOS app, a watchOS companion, a widget, and a Swift backend — where an LLM plans the workout and a deterministic, fully unit-tested safety floor holds the veto.**
+**A daily-readiness training engine spanning a native iOS app, a widget, and a Swift backend — where an LLM plans the workout and a deterministic, fully unit-tested safety floor holds the veto.**
 
-This is a single-developer project. The interesting part isn't the feature count; it's the architecture: biometric signals from four sources are fused on-device into a baseline-relative readiness picture, an LLM proposes a session against that picture, and a pure-function gate downgrades the proposal whenever the body data says the day is cooked — so a confident-wrong model answer can never push a hard session onto a sick or under-recovered user.
+This is a one-person project, built end to end with AI coding agents (Claude Code): I define the requirements, direct the agents and test the results. How the agents work together is in [`MULTI_AGENT.md`](MULTI_AGENT.md). The interesting part isn't the feature count; it's the architecture: biometric signals from four sources are fused on-device into a baseline-relative readiness picture, an LLM proposes a session against that picture, and a pure-function gate downgrades the proposal whenever the body data says the day is cooked — so a confident-wrong model answer can never push a hard session onto a sick or under-recovered user.
+
+> **Status of the Watch app.** The watchOS target is in this repo, but it is not part of the app build yet and has never run on a device. The Watch parts below describe the design, not a shipped feature.
 
 ---
 
@@ -151,6 +153,6 @@ swift run App             # serve
 
 ## Status — honest
 
-**Pre-release.** Active development on the **`training-intelligence`** branch (the daily-brain hybrid above is what's being hardened there); `main` is the stable line. Not on the App Store. The readiness engine, safety floor, adaptive learning, sync queue, and AI budget gate are implemented and unit-tested; the synthetic prompt-quality harness is the live tool for keeping the model honest before launch. Real-device verification (HealthKit/Whoop end-to-end, push, Live Activities) is the gating work between here and ship — and is treated as the only verification that counts, since a green CLI build proves compilation, not runtime behavior.
+**Pre-release.** In active development; `main` is the stable line. Not on the App Store. The readiness engine, safety floor, adaptive learning, sync queue, and AI budget gate are implemented and unit-tested; the synthetic prompt-quality harness is the live tool for keeping the model honest before launch. Real-device verification (HealthKit/Whoop end-to-end, push, Live Activities) is the gating work between here and ship — and is treated as the only verification that counts, since a green CLI build proves compilation, not runtime behavior.
 
-This repo is a private, in-progress personal project, shared as an engineering work sample.
+This is an in-progress personal project, shared as an engineering work sample.
