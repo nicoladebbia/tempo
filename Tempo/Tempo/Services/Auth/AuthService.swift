@@ -183,6 +183,11 @@ final class AuthService: NSObject {
         authState = .expired
     }
 
+    /// Runs after sign-out and after account deletion, once the tokens are
+    /// gone. The app uses it to remove anything it saved for this person
+    /// outside the database (the Today snapshot on disk).
+    var onSessionEnded: (@MainActor () -> Void)?
+
     // MARK: - Sign Out
 
     func signOut() async {
@@ -200,6 +205,7 @@ final class AuthService: NSObject {
 
         try? KeychainService.deleteAll()
         authState = .unauthenticated
+        onSessionEnded?()
     }
 
     // MARK: - Account Deletion
@@ -224,6 +230,7 @@ final class AuthService: NSObject {
 
         try? KeychainService.deleteAll()
         authState = .unauthenticated
+        onSessionEnded?()
     }
 
     // MARK: - Token Access
@@ -338,10 +345,10 @@ final class AuthService: NSObject {
 
         var errorDescription: String? {
             switch self {
-            case .notAuthenticated: "Not authenticated."
-            case .notConfigured: "Auth service not configured."
-            case .invalidCredential: "Invalid Apple credential."
-            case .signInCancelled: "Sign in cancelled."
+            case .notAuthenticated: String(localized: "Not authenticated.")
+            case .notConfigured: String(localized: "Auth service not configured.")
+            case .invalidCredential: String(localized: "Invalid Apple credential.")
+            case .signInCancelled: String(localized: "Sign in cancelled.")
             }
         }
     }

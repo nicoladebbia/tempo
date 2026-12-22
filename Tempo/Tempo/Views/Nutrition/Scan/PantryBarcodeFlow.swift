@@ -32,14 +32,15 @@ struct PantryBarcodeFlow: View {
     }
 
     @State private var scanState: ScanState = .scanning
+    @Environment(\.tideMood) private var mood
 
     var body: some View {
         ZStack {
-            Color.tempoBgPrimary.ignoresSafeArea()
+            TidePageBackground()
             switch scanState {
             case .scanning:
                 ScanBarcodeSurface(
-                    detail: scanned.isEmpty ? nil : "\(scanned.count) added — scan another or tap Done"
+                    detail: scanned.isEmpty ? nil : String(localized: "\(scanned.count) added — scan another or tap Done")
                 ) { barcode in
                     lookUp(barcode)
                 }
@@ -48,16 +49,16 @@ struct PantryBarcodeFlow: View {
             case let .notFound(code):
                 messageContent(
                     icon: "barcode.viewfinder",
-                    title: "Not in the database",
-                    message: "Barcode \(code) isn't recognized. Add it manually instead."
+                    title: String(localized: "Not in the database"),
+                    message: String(localized: "Barcode \(code) isn't recognized. Add it manually instead.")
                 )
             case let .failed(_, message):
-                messageContent(icon: "wifi.exclamationmark", title: "Lookup failed", message: message)
+                messageContent(icon: "wifi.exclamationmark", title: String(localized: "Lookup failed"), message: message)
             }
         }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Button(scanned.isEmpty ? "Done" : "Done (\(scanned.count))") {
+                Button(scanned.isEmpty ? String(localized: "Done") : String(localized: "Done (\(scanned.count))")) {
                     onFinished(scanned)
                 }
                 .fontWeight(.semibold)
@@ -72,34 +73,22 @@ struct PantryBarcodeFlow: View {
     }
 
     private func loadingContent(_ code: String) -> some View {
-        VStack(spacing: TempoSpacing.lg) {
-            ProgressView().controlSize(.large)
-            Text("Looking up \(code)…")
-                .font(.tempoBody)
-                .foregroundStyle(Color.tempoTextSecondary)
+        KitchenStatePage {
+            KitchenStateHero(
+                systemImage: "barcode.viewfinder",
+                title: String(localized: "Looking up \(code)…"),
+                working: true
+            )
         }
     }
 
     private func messageContent(icon: String, title: String, message: String) -> some View {
-        VStack(spacing: TempoSpacing.lg) {
-            Spacer()
-            Image(systemName: icon)
-                .font(.system(size: 40))
-                .foregroundStyle(Color.tempoAsh)
-            Text(title)
-                .font(.tempoTitle3)
-                .foregroundStyle(Color.tempoTextPrimary)
-            Text(message)
-                .font(.tempoBody)
-                .foregroundStyle(Color.tempoTextSecondary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, TempoSpacing.xxxxl)
-            Button("Scan again") {
+        KitchenStatePage(actions: [
+            KitchenStateAction(title: String(localized: "Scan again"), systemImage: "barcode.viewfinder", role: .primary) {
                 scanState = .scanning
-            }
-            .buttonStyle(.tempoPrimary)
-            .padding(.horizontal, TempoSpacing.xxxxl)
-            Spacer()
+            },
+        ]) {
+            KitchenStateHero(systemImage: icon, tint: Tide.Kitchen.warn, title: title, message: message)
         }
     }
 

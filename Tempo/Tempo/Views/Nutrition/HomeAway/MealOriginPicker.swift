@@ -33,32 +33,54 @@ struct MealOriginPicker: View {
     private var home: HomeLocation? = HomeLocationStore().home
     @State
     private var showHomeSetting = false
+    @Environment(\.tideMood)
+    private var mood
+    @Environment(\.dynamicTypeSize)
+    private var typeSize
+
+    private var tileLayout: AnyLayout {
+        typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(spacing: Tide.s2))
+            : AnyLayout(HStackLayout(spacing: Tide.s2))
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: TempoSpacing.xs) {
-            Picker("Where from", selection: Binding(
-                get: { origin },
-                set: { origin = $0; pickedByHand = true }
-            )) {
-                Text("Kitchen").tag(MealOrigin.kitchen)
-                Text("Ate out").tag(MealOrigin.out)
+        VStack(alignment: .leading, spacing: Tide.s3) {
+            // Side by side; stacked at accessibility sizes so neither name shrinks.
+            tileLayout {
+                tile(.kitchen, title: String(localized: "Kitchen"), icon: "refrigerator.fill")
+                tile(.out, title: String(localized: "Ate out"), icon: "takeoutbag.and.cup.and.straw.fill")
             }
-            .pickerStyle(.segmented)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Where from")
             .accessibilityIdentifier("mealOrigin")
-            if let headline {
-                Text(headline)
-                    .font(.tempoCaption1)
-                    .foregroundStyle(Color.tempoTextPrimary)
-                    .accessibilityIdentifier("mealOriginHeadline")
+            VStack(alignment: .leading, spacing: Tide.s1) {
+                if let headline {
+                    Text(headline)
+                        .font(Tide.bodyStrong)
+                        .foregroundStyle(Tide.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("mealOriginHeadline")
+                }
+                Text(detail)
+                    .font(Tide.caption)
+                    .foregroundStyle(Tide.text2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("mealOriginDetail")
             }
-            Text(detail)
-                .font(.tempoCaption2)
-                .foregroundStyle(Color.tempoTextSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityIdentifier("mealOriginDetail")
-            Button(home == nil ? "Set home" : "Change home") { showHomeSetting = true }
-                .font(.tempoCaption1)
-                .accessibilityIdentifier("mealOriginSetHome")
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .animation(Tide.snap, value: origin)
+            Button {
+                showHomeSetting = true
+            } label: {
+                Label(home == nil ? String(localized: "Set home") : String(localized: "Change home"), systemImage: "house")
+                    .font(Tide.caption)
+                    .foregroundStyle(mood.accent)
+                    .frame(minHeight: Tide.hit, alignment: .leading)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("mealOriginSetHome")
         }
         .task { await refresh() }
         .sheet(isPresented: $showHomeSetting, onDismiss: { Task { await refresh() } }) {
@@ -66,25 +88,46 @@ struct MealOriginPicker: View {
         }
     }
 
+    /// One of the two answers: soft fill, accent ring when it is the one picked.
+    private func tile(_ value: MealOrigin, title: String, icon: String) -> some View {
+        let selected = origin == value
+        return Button {
+            HapticManager.selection()
+            origin = value
+            pickedByHand = true
+        } label: {
+            Label(title, systemImage: icon)
+                .font(Tide.bodyStrong)
+                .lineLimit(1)
+                .minimumScaleFactor(Tide.labelShrink)
+                .frame(maxWidth: .infinity)
+                .fuelChoice(selected: selected)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
     private var headline: String? {
         guard home != nil else {
             return nil
         }
         switch atHome {
-        case true?: return origin == .kitchen ? "You're home. From your kitchen?" : "You're home. Logged as eaten out."
-        case false?: return origin == .out ? "Not home. Logged as eaten out." : "Not home, but from your kitchen."
-        case nil: return "Can't tell where you are. Using your last choice."
+        case true?: return origin == .kitchen ? String(localized: "You're home. From your kitchen?") : String(localized: "You're home. Logged as eaten out.")
+        case false?: return origin == .out ? String(localized: "Not home. Logged as eaten out.") : String(localized: "Not home, but from your kitchen.")
+        case nil: return String(localized: "Can't tell where you are. Using your last choice.")
         }
     }
 
     private var detail: String {
         guard origin == .kitchen else {
-            return "Your pantry stays as it is."
+            return String(localized: "Your pantry stays as it is.")
         }
         let lines = PantryDecrementService.preview(foods: foods, modelContext: modelContext)
-        return lines.isEmpty
-            ? "Nothing in your pantry matches. Nothing comes off."
-            : "Comes off your pantry: " + lines.map { "\($0.displayName) \($0.amountText)" }.joined(separator: ", ")
+        guard !lines.isEmpty else {
+            return String(localized: "Nothing in your pantry matches. Nothing comes off.")
+        }
+        let list = lines.map { "\($0.displayName) \($0.amountText)" }.joined(separator: ", ")
+        return String(localized: "Comes off your pantry: \(list)")
     }
 
     private func refresh() async {

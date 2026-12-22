@@ -41,7 +41,7 @@ struct MatchProposalCard: View {
     }
 
     var body: some View {
-        VStack(spacing: TempoSpacing.sm) {
+        VStack(spacing: Tide.s2) {
             ForEach(proposals.prefix(2), id: \.startDate) { event in
                 proposalRow(event)
             }
@@ -54,54 +54,30 @@ struct MatchProposalCard: View {
     // MARK: - Row
 
     private func proposalRow(_ event: CalendarEvent) -> some View {
-        VStack(alignment: .leading, spacing: TempoSpacing.sm) {
-            HStack(spacing: TempoSpacing.xxs) {
-                Image(systemName: "sportscourt")
-                    .font(.system(size: 11, weight: .semibold))
-                Text("FOUND ON YOUR CALENDAR")
-                    .font(.tempoCaption2)
-                    .fontWeight(.bold)
+        // The ask is about one day, so the card opens on that day: its weekday
+        // over its date, in the caution tint a match always carries.
+        TrainAskCard(
+            label: String(localized: "Found on your calendar"),
+            tint: TideTrain.caution,
+            title: proposalTitle(event),
+            message: String(localized: "Confirming locks it into the match schedule and re-plans the days around it.")
+        ) {
+            TrainFigureTile(date: event.startDate, tint: TideTrain.caution)
+        } actions: {
+            Button {
+                confirm(event)
+            } label: {
+                Label("Add match", systemImage: "sportscourt")
             }
-            .foregroundStyle(Color.tempoSignal)
+            .buttonStyle(.trainBanner(tint: TideTrain.caution))
 
-            Text("\u{201C}\(event.title)\u{201D} — \(dayLabel(event.startDate)). Match day?")
-                .font(.tempoSubheadline)
-                .foregroundStyle(Color.tempoTextPrimary)
-
-            Text("Confirming locks it into the match schedule and re-plans the days around it.")
-                .font(.tempoCaption1)
-                .foregroundStyle(Color.tempoTextSecondary)
-
-            HStack(spacing: TempoSpacing.sm) {
-                Button {
-                    confirm(event)
-                } label: {
-                    Text("Add match")
-                        .font(.tempoCallout)
-                        .foregroundStyle(Color.tempoTextInverse)
-                        .padding(.horizontal, TempoSpacing.md)
-                        .frame(height: 36)
-                        .background(Color.tempoAmber)
-                        .clipShape(Capsule())
-                }
-
-                Button {
-                    dismissProposal(event)
-                } label: {
-                    Text("Not a match")
-                        .font(.tempoCallout)
-                        .foregroundStyle(Color.tempoTextSecondary)
-                        .padding(.horizontal, TempoSpacing.md)
-                        .frame(height: 36)
-                        .background(Color.tempoSurfaceCard)
-                        .clipShape(Capsule())
-                }
+            Button {
+                dismissProposal(event)
+            } label: {
+                Text("Not a match")
             }
+            .buttonStyle(.trainQuiet)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(TempoSpacing.md)
-        .background(Color.tempoSurfaceCard)
-        .clipShape(RoundedRectangle(cornerRadius: TempoRadius.xl, style: .continuous))
     }
 
     // MARK: - Data
@@ -173,15 +149,18 @@ struct MatchProposalCard: View {
         return "\(safeTitle)|\(f.string(from: event.startDate))"
     }
 
-    private func dayLabel(_ date: Date) -> String {
+    /// The whole question as one sentence per case, so a translation keeps its own word order.
+    private func proposalTitle(_ event: CalendarEvent) -> String {
+        let date = event.startDate
         if cal.isDateInToday(date) {
-            return "today"
+            return String(localized: "\u{201C}\(event.title)\u{201D} — today. Match day?")
         }
         if cal.isDateInTomorrow(date) {
-            return "tomorrow"
+            return String(localized: "\u{201C}\(event.title)\u{201D} — tomorrow. Match day?")
         }
         let f = DateFormatter()
         f.dateFormat = "EEEE"
-        return f.string(from: date)
+        let weekday = f.string(from: date)
+        return String(localized: "\u{201C}\(event.title)\u{201D} — \(weekday). Match day?")
     }
 }
